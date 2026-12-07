@@ -1,0 +1,274 @@
+# CLAUDE.md — Geotech Drilling & Lab Scheduler
+
+Project memory for Claude Code. Read this before changing any scheduling logic.
+
+## What this project is
+
+Scheduling tools for a geotechnical site-investigation firm (Philippines, Metro Manila office):
+
+1. **Drilling completion-time estimate** (one per project): borehole drilling durations per rig,
+   field completion date, sample delivery to the lab, lab testing dates, report deadline.
+2. **Lab Master Sheet** (one for the firm): combines every project's sample deliveries into **one
+   shared lab queue** to show lab backlog, overload and which report deadlines are at risk.
+
+Today both exist as Excel workbooks (kept as **separate files** on purpose). The next step is
+converting them into a program (see "Planned program"). The workbooks are the specification and
+the test oracle.
+
+**Out of scope:** cost or price estimates (explicitly not wanted).
+
+## Files
+
+| File | Sheets | Role |
+|---|---|---|
+| `Drilling_Completion_Time_Estimate.xlsx` | Inputs, Boreholes, Schedule, LabExport, LabQueue (calc), Calendar (calc) | Per-project estimate |
+| `Lab_Master_Sheet.xlsx` | Inputs, Tracker, Data, Projects, Gantt, Weekly, Queue (calc), Calendar (calc) | Firm-wide lab load |
+| `build_master2.py` | — | openpyxl generator for the Lab Master Sheet |
+| `src/geosched/` | — | Phase 1 calculation engine (Python package, see "Engine status") |
+| `tests/` | — | pytest: golden cases + one test per rule |
+
+Transfer between them: copy the drilling sheet's **LabExport rows (columns A–N)** and
+Paste Special → Values into the Lab Master **Data** tab.
+
+A UI mockup of the planned program exists on a claude.ai design canvas
+(Lab dashboard, Projects, Project page, Lab queue).
+
+## Glossary
+
+- **Working-day index**: fractional count of working days elapsed since the start date
+  (e.g. 13.82 = 82% through the 14th working day).
+- **Lab-day**: one day of the lab's bench capacity (at capacity factor 1.0).
+- **Batch / delivery**: all samples from one borehole, sent to the lab together.
+- **Bench time**: time a batch occupies lab capacity. **Test cycle time**: drying/soaking/curing
+  after bench work; it delays results but uses no capacity.
+- **Lab alone**: lab dates as if the lab had no other projects (drilling sheet).
+  **Shared lab**: dates from the combined first-come-first-served queue (Lab Master).
+- **Groups / calendars**: `Field` (rigs) and `Lab/Office` (one combined unit at this firm).
+
+## Calculation rules (the spec)
+
+All rounding uses `ROUND(x, 6)` before `INT`/`ROUNDUP` to avoid float noise.
+
+### 1. Calendars
+- Two calendars: **Field** and **Lab/Office**. Each has days-per-week (5 = Mon–Fri, 6 = Mon–Sat,
+  7 = all; weekday numbering Mon=1 … Sun=7) plus an exception list.
+- Exception list rows: `date, description, Field, Lab/Office`, each cell `Off` / `Work` / blank.
+  `Off` forces a non-working day, `Work` forces a working day (e.g. a Sunday), blank = normal week.
+- `Date(k)` = the k-th working day counting from the project start date (k ≥ 1).
+- **Holidays and exceptions only shift dates. They never change working-day totals.**
+
+### 2. Drilling (per borehole)
+Inputs per borehole: rig no., soil depth, rock coring length, no. of UD (Shelby) samples,
+no. of rock core specimens, difficulty factor `f` (blank = 1.0).
+
+```
+nSPT        = INT(soil_depth / SPT_interval)
+soil_hr     = soil_depth / soil_advance_rate * f
+spt_hr      = (nSPT * t_SPT + nUD * t_UD) * f
+rock_hr     = rock_length / coring_rate * f
+fixed_hr    = setup + move + completion          # not scaled by f
+days        = (soil_hr + spt_hr + rock_hr + fixed_hr) / hours_per_day
+```
+- Boreholes on the same rig are drilled **sequentially in listed order**.
+- `start_idx = mobilization + sum(days of earlier boreholes on the same rig)`; `finish_idx = start_idx + days`.
+- Drill start date = `FieldDate(INT(start_idx) + 1)`; finish date = `FieldDate(ROUNDUP(finish_idx))`.
+
+### 3. Field totals
+```
+drilling_period = max(rig finish_idx) - mobilization       # longest rig governs
+contingency     = drilling_period * contingency_pct
+total_field     = mobilization + drilling_period + contingency + demobilization   (working days)
+field_complete  = FieldDate(ROUNDUP(total_field))           # end of demobilization
+```
+Contingency runs from `FieldDate(INT(mob+drill)+1)` to `FieldDate(ROUNDUP(mob+drill+cont))`;
+demobilization from `FieldDate(INT(mob+drill+cont)+1)` to `field_complete`.
+
+### 4. Sample delivery
+- One delivery per borehole, `lag` lab/office working days after the hole is finished (0 = same day):
+  `delivered = LabDate(MAX(lab_days_before(finish) + 1, lab_days_through(finish) + lag))`
+  (i.e. never before the first lab day on/after the finish date).
+- Arrival index `a = lab_days_before(delivered)` (lab days elapsed before the delivery day).
+  On a lab day this equals `lab_days_through(delivered) - 1`. A delivery dated on a non-lab day
+  (Lab Master calendar differing from a drilling sheet's) starts bench work on the **next lab day**
+  (user decision 07-Dec-26; the workbooks' `lab_days_through - 1` would start it the lab day before).
+
+### 5. Lab workload and queue (first come, first served)
+```
+workload (lab-days) = nSPT * pct_SPT_tested / out_SPT + nUD / out_UD + n_rock / out_rock
+```
+- Sort batches by arrival index; ties keep listed order (Lab Master: paste/row order).
+- `bench_start = MAX(a, previous bench_finish)`; `bench_finish = bench_start + workload / capacity_factor`;
+  `results = bench_finish + test_cycle_time`.
+- Lab start date = `LabDate(INT(bench_start)+1)`;
+  lab complete date = `LabDate(MAX(ROUNDUP(results), INT(bench_start)+1))`.
+- Project lab complete = latest batch result.
+- Drilling sheet uses the un-rounded `nSPT * pct`; LabExport sends `ROUND(nSPT * pct, 0)`.
+
+### 6. Report deadline (counted from `field_complete`)
+- **Calendar-days mode** (default): N calendar days, **+1 day for every Lab/Office = Off exception
+  date inside the period** (iterative: extensions can pull in more holidays). Implemented as a
+  cumulative count of calendar days that are not Lab/Office-Off dates; deadline = first date
+  reaching `count(field_complete) + N`, never before `field_complete`.
+  Then: **if it falls on a Sunday → next Lab/Office working day** (skips Off holidays), even when
+  Sunday is itself a Lab/Office working day (7-day week or Sunday = Work; user decision 07-Dec-26).
+  Saturday deadlines stay.
+- **Working-days mode**: N Lab/Office working days after `field_complete` (Office = Lab calendar).
+
+### 7. Lab Master (multi-project)
+- Lab Master has its own lab settings (days/week, outputs, capacity factor, cycle time, holidays).
+  Its days/week must match the drilling sheets' Lab/Office setting or dates will differ.
+- **Done switch**: Tracker status `In progress` / `Done` per project code. `Done` excludes the
+  project's batches from the queue, backlog, weekly load, Projects and Gantt (rows stay in Data).
+  Projects in Data but not on the Tracker count as In progress (flagged "No — add it").
+- Calendar start = Monday of the week of the earliest delivery among included rows
+  (or of the optional chart-start input, whichever is earlier).
+- Daily backlog: `E_d = Σ workload/factor of deliveries dated d`; `cap_d = 1` on lab days else 0;
+  `B_d = MAX(0, B_{d-1} + E_d - cap_d)`; `done_d = MIN(B_{d-1} + E_d, cap_d)`.
+- Weekly: capacity = Σ cap_d, delivered = Σ E_d, load = delivered / capacity,
+  status `OVERLOADED` if week-end backlog ≥ 10, `Busy` ≥ 5, `OK` if any activity.
+- Per project: `delay = shared_lab_complete - lab_alone_complete`;
+  `margin = report_deadline - shared_lab_complete`; status `LATE` if margin < 0,
+  `TIGHT` if < 7 days, else `OK`.
+- Tracker milestones (calculated vs actual, variance = actual − calculated, + = late):
+  mobilization start, drilling start (first hole), drilling complete (last hole),
+  field work complete, first samples delivered, lab complete (shared / alone), report deadline vs submitted.
+
+### LabExport columns (A–N)
+Project code (falls back to project name if blank or `[Job No.]`), Project name, Field work complete,
+Report deadline, Lab complete (lab alone), BH ID, Samples delivered, SPT samples to test, UD samples,
+Rock core specimens, Mobilization start, Drilling start, Drilling complete (last hole), First samples delivered.
+
+## Default inputs (placeholders — user calibrates later)
+
+| Input | Default |
+|---|---|
+| Hours/day; field days/week | 8; 6 (Mon–Sat) |
+| Mobilization; demobilization | 2; 1 working days |
+| SPT interval | 1.5 m |
+| Soil advance rate | 2.5 m/hr (excl. SPT time) |
+| Time per SPT; per UD sample | 0.33 hr; 0.75 hr |
+| Rock coring rate | 0.75 m/hr |
+| Setup; move; hole completion | 3; 2; 2 hr per borehole |
+| Weather/standby contingency | 15% of drilling period |
+| Lab/Office days/week | 6 (Mon–Sat) |
+| Delivery lag | 1 lab working day |
+| SPT samples tested | 100% |
+| Lab outputs SPT / UD / rock | 10 / 2 / 4 per lab-day |
+| Test cycle time | 3 lab working days (10–14 if consolidation tests) |
+| Report period | 30 calendar days after demobilization |
+| Backlog warning / overload | 5 / 10 lab-days; TIGHT margin 7 days |
+| Exceptions (Off for all groups) | 30 Nov, 8 Dec, 25 Dec, 30 Dec 2026; 1 Jan, 25–26 Mar, 9 Apr, 1 May 2027 |
+
+Production and lab rates are starting values, not site data. PH holidays must be re-checked against
+each year's proclamation; special non-working days are added by hand.
+
+## Decisions and user preferences — do not undo
+
+- Holidays/exceptions **shift dates only**; working-day totals and workloads never change.
+  (An earlier ± "adjustment box" that added working days was rejected for this reason.)
+- Field and Lab/Office have **separate** exception columns; the office is **combined with the lab**
+  (one calendar, 6 days/week).
+- Report deadline moves for Lab/Office-Off holidays in both modes; **Sunday-only** roll-forward,
+  applied even if the Lab/Office works that Sunday.
+- A Lab Master delivery dated on a non-lab day starts bench work on the next lab day.
+- Lab completion is driven by delivery dates: samples per borehole, FIFO queue across projects.
+- Done switch instead of deleting rows; everything keyed by **project code**, never row position.
+- Keep the drilling estimate and the Lab Master separate (for now).
+- No cost estimation.
+
+## Golden test cases (current defaults)
+
+Example A — `GEO-26-101`, start Mon 16 Nov 2026, 2 rigs, report 30 calendar days:
+
+| BH | Rig | Soil m | Rock m | UD | Rock spec. | f |
+|---|---|---|---|---|---|---|
+| BH-1 | 1 | 30 | 0 | 2 | 0 | 1.0 |
+| BH-2 | 1 | 24 | 6 | 1 | 2 | 1.0 |
+| BH-3 | 1 | 30 | 0 | 2 | 0 | 1.0 |
+| BH-4 | 2 | 20 | 10 | 0 | 3 | 1.2 |
+| BH-5 | 2 | 30 | 0 | 2 | 0 | 1.0 |
+| BH-6 | 2 | 25 | 5 | 1 | 2 | 1.0 |
+
+Expected:
+- Working days per BH: 3.39, 3.83, 3.39, 4.72, 3.39, 3.71.
+- Drilling: BH-1 18–21 Nov, BH-2 21–26 Nov, BH-3 26 Nov–1 Dec, BH-4 18–23 Nov, BH-5 23–27 Nov, BH-6 27 Nov–2 Dec.
+- Drilling period 11.82, contingency 1.77, total field 16.59 working days → field complete **Sat 5 Dec 2026**.
+- Delivered: 23 Nov, 27 Nov, 2 Dec, 24 Nov, 28 Nov, 3 Dec. Lab workload 16.25 lab-days.
+- Lab alone (start / complete): BH-1 23 Nov / 28 Nov; BH-2 28 Nov / 5 Dec; BH-3 5 Dec / 14 Dec;
+  BH-4 26 Nov / 3 Dec; BH-5 2 Dec / 10 Dec; BH-6 10 Dec / 17 Dec → lab complete **17 Dec 2026**.
+- Report deadline **Fri 8 Jan 2027** (30 days + 4 Lab/Office-Off holidays).
+- Variants: working-days mode N=20 → Sat 2 Jan 2027; marking Sat 12 Dec Lab/Office Off → lab 18 Dec,
+  deadline Sat 9 Jan 2027; report 32 days → Sun 10 Jan rolls to Mon 11 Jan (Tue 12 Jan if 11 Jan is Off);
+  clearing Field Off on 30 Nov → field complete Fri 4 Dec with total still 16.59.
+
+Example B — `GEO-26-102`, start 25 Nov 2026, 2 rigs, 5 BH (soil 30/25/30/25/30 m, no rock,
+UD 2/1/2/1/2, rigs 1,2,1,2,1), report 30 days.
+Example C — `GEO-26-103`, start 11 Jan 2027, 3 rigs, 6 BH (soil 15/18/12/15/18/12, rock 8/6/10/8/6/10,
+UD 1 each, rock spec. 3/3/4/3/3/4, f 1.1, rigs 1,2,3,1,2,3), report 21 days.
+
+Lab Master with A+B+C (6-day lab, factor 1.0):
+- A shared 19 Dec (+2 vs alone), B shared 5 Jan 2027 (alone 22 Dec, +14), C 5 Feb 2027 (+0); all OK.
+- Peak backlog 14.45 lab-days on 7 Dec 2026; 14 days ≥ overload; workload 43.45; busiest week 256% (w/c 30 Nov).
+- Lab Master with **only** A must reproduce A's drilling-sheet lab dates exactly (all 6 batches).
+
+## Planned program
+
+- **Calculation engine**: own Python package, no UI/DB. Plain Python + dataclasses, pydantic for
+  input validation, pytest with the golden cases above. No solver needed: the logic is a
+  deterministic rule-based simulation. Modules: calendars, drilling scheduler, delivery rule,
+  lab queue + backlog, report deadline, status flags.
+- Custom calendar class (numpy busday functions can't express `Work` exceptions).
+- Later only if needed: SimPy (multi-resource lab, Monte Carlo/P80 dates), OR-Tools CP-SAT
+  (optimizing rig assignment or lab priority). Avoid MS Project/Gantt-library schedulers.
+- **App**: Django + PostgreSQL web app; browser charts (e.g. Frappe Gantt, Chart.js).
+- **Data model**: Project (code, status, inputs), Borehole, SampleDelivery (calc + actual dates),
+  LabSettings (dated, so capacity can change over time), CalendarException, Milestone (calc, actual, baseline).
+- **Key improvement over Excel**: entering an actual date replaces the calculated one and
+  re-forecasts everything downstream (e.g. actual delivery re-sorts the lab queue).
+- **Screens**: Lab dashboard (backlog chart, project Gantt, weekly load), Projects (Done switch),
+  Project page (milestones calc vs actual, field + lab Gantt, borehole table, inputs), Lab queue
+  (per-delivery work list with actual received dates), Settings; import of existing drilling workbooks.
+- **Phases**: 0 spec + real past projects with actual dates → 1 engine + golden tests →
+  2 DB, projects/boreholes, tracker, import → 3 lab dashboard, actuals drive forecasts →
+  4 deploy, logins, backups, exports. Keep Excel in use until phase 3 matches it.
+- Open decisions (ask the user): who builds it; office network vs cloud hosting; users/roles;
+  whether actuals override forecasts from day one.
+
+## Engine status (phase 1)
+
+`src/geosched/` implements sections 1–7 and passes every golden value above (`python -m pytest`;
+`PYTHONPATH=src python -m geosched` prints Examples A/B/C and the A+B+C Lab Master).
+Module map: `rounding` (ROUND(x,6), Excel half-up ROUND), `calendars` (WorkCalendar: Date(k),
+days_through/before), `models` (pydantic inputs + default holidays), `drilling`, `delivery`,
+`lab` (workload, FIFO queue, daily backlog, weekly load), `report`, `status`,
+`estimate` (one project = drilling sheet, `lab_export()` = LabExport A–N), `master` (Lab Master),
+`examples` (golden projects A/B/C).
+
+Not yet checked against the workbooks themselves (they were not in the repo when the engine was
+written); only against the golden values in this file.
+
+Known difference from the workbooks: the Lab Master arrival index for rest-day deliveries
+(section 4, decided 07-Dec-26). The engine still warns about such deliveries because they mean the
+Lab Master's days/week or holidays differ from a drilling sheet's.
+
+Engine choices not yet confirmed by the user:
+- Input validation rejects duplicate BH IDs within a project and duplicate exception dates;
+  `Date(k)` with k < 1 (a zero-length schedule) raises an error.
+
+## Excel implementation notes (if editing the workbooks)
+
+- Do **not** use `WORKDAY.INTL` / `NETWORKDAYS.INTL` (need `_xlfn.` in file XML; LibreOffice can't
+  evaluate the prefixed form). Dates come from the Calendar sheets' cumulative-count lookup tables.
+- Avoid `XLOOKUP`, `FILTER`, `UNIQUE`, `SORT`, `SEQUENCE`; use INDEX/MATCH, SMALL, SUMPRODUCT.
+- Lab Master calendar start must not depend on the "Included" column (LibreOffice reports a
+  circular reference); it reads a helper column from Tracker status + delivery date only.
+- Inputs are blue text on yellow fill; formulas black; cross-sheet links green.
+- After openpyxl edits, recalculate with LibreOffice and confirm zero formula errors, then
+  re-check the golden values.
+
+## Working conventions
+
+- Never change a calculation rule silently: if behaviour is ambiguous (rounding, rest-day
+  deliveries, tie order), ask the user and record the answer in this file.
+- Every engine change must keep the golden tests passing; add a test for every new rule.
+- Dates shown as `dd-mmm-yy`; durations in working days unless stated as calendar days.
