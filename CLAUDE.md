@@ -281,7 +281,9 @@ Engine choices not yet confirmed by the user:
 - `GeoSched.exe --selftest --log FILE` checks golden values and builds the window; exit code 0/1.
 - **Building the exe**: must happen on Windows. `.github/workflows/windows-exe.yml` runs the tests,
   `python packaging/build.py` (PyInstaller one-file, windowed, icon drawn at build time), self-tests
-  the exe and uploads it to the run; pushing a tag `v*` publishes a release with `GeoSched.exe`.
+  the exe and uploads it to the run. Publishing a release on GitHub (or pushing a tag `v*`) makes the
+  workflow attach `GeoSched.exe` to that release. Claude cloud sessions can push branches but not tags
+  (HTTP 403), so the user creates the release on GitHub (new tag, target branch) and CI attaches the exe.
   Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
 - Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
 

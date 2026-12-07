@@ -1,11 +1,13 @@
 name: Windows exe
 
 # Every push: run the tests, build GeoSched.exe on Windows, self-test it and attach it to the run.
-# A tag such as v0.2.0 also publishes it as a GitHub release.
+# Publishing a release on GitHub (or pushing a tag such as v0.2.0) also attaches GeoSched.exe to it.
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -60,10 +62,19 @@ jobs:
             selftest.log
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" dist/GeoSched.exe selftest.log
-          --title "GeoSched $GITHUB_REF_NAME" --notes-file packaging/release-notes.md
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/GeoSched.exe selftest.log --clobber
+            if [ -z "$(gh release view "$TAG" --json body -q .body)" ]; then
+              gh release edit "$TAG" --notes-file packaging/release-notes.md
+            fi
+          else
+            gh release create "$TAG" dist/GeoSched.exe selftest.log \
+              --title "GeoSched $TAG" --notes-file packaging/release-notes.md
+          fi
