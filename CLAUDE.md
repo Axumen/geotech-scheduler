@@ -11,9 +11,9 @@ Scheduling tools for a geotechnical site-investigation firm (Philippines, Metro 
 2. **Lab Master Sheet** (one for the firm): combines every project's sample deliveries into **one
    shared lab queue** to show lab backlog, overload and which report deadlines are at risk.
 
-Today both exist as Excel workbooks (kept as **separate files** on purpose). The next step is
-converting them into a program (see "Planned program"). The workbooks are the specification and
-the test oracle.
+Both exist as Excel workbooks (kept as **separate files** on purpose), which are the specification
+and the test oracle. They are being replaced by **GeoSched**, a Windows desktop app (`GeoSched.exe`)
+for a single user, built on the calculation engine (see "Desktop app").
 
 **Out of scope:** cost or price estimates (explicitly not wanted).
 
@@ -24,8 +24,11 @@ the test oracle.
 | `Drilling_Completion_Time_Estimate.xlsx` | Inputs, Boreholes, Schedule, LabExport, LabQueue (calc), Calendar (calc) | Per-project estimate |
 | `Lab_Master_Sheet.xlsx` | Inputs, Tracker, Data, Projects, Gantt, Weekly, Queue (calc), Calendar (calc) | Firm-wide lab load |
 | `build_master2.py` | — | openpyxl generator for the Lab Master Sheet |
-| `src/geosched/` | — | Phase 1 calculation engine (Python package, see "Engine status") |
-| `tests/` | — | pytest: golden cases + one test per rule |
+| `src/geosched/` | — | Calculation engine (Python package, see "Engine status") |
+| `src/geosched_app/` | — | Desktop app (PySide6) on top of the engine, see "Desktop app" |
+| `packaging/` | — | PyInstaller build (`build.py`, `launcher.py`) and release notes |
+| `.github/workflows/windows-exe.yml` | — | Builds, self-tests and releases `GeoSched.exe` on Windows |
+| `tests/` | — | pytest: golden cases, one test per rule, app data layer and Qt smoke tests |
 
 Transfer between them: copy the drilling sheet's **LabExport rows (columns A–N)** and
 Paste Special → Values into the Lab Master **Data** tab.
@@ -220,19 +223,20 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
 - Custom calendar class (numpy busday functions can't express `Work` exceptions).
 - Later only if needed: SimPy (multi-resource lab, Monte Carlo/P80 dates), OR-Tools CP-SAT
   (optimizing rig assignment or lab priority). Avoid MS Project/Gantt-library schedulers.
-- **App**: Django + PostgreSQL web app; browser charts (e.g. Frappe Gantt, Chart.js).
-- **Data model**: Project (code, status, inputs), Borehole, SampleDelivery (calc + actual dates),
-  LabSettings (dated, so capacity can change over time), CalendarException, Milestone (calc, actual, baseline).
+- **App**: Windows desktop app, single user (user decision 07-Dec-26: "I'm the only one that has
+  to use it in this location"). This replaced the earlier Django + PostgreSQL web-app plan.
+- **Data model (later)**: SampleDelivery with actual dates, LabSettings dated so capacity can change
+  over time, Milestone baselines.
 - **Key improvement over Excel**: entering an actual date replaces the calculated one and
   re-forecasts everything downstream (e.g. actual delivery re-sorts the lab queue).
 - **Screens**: Lab dashboard (backlog chart, project Gantt, weekly load), Projects (Done switch),
   Project page (milestones calc vs actual, field + lab Gantt, borehole table, inputs), Lab queue
   (per-delivery work list with actual received dates), Settings; import of existing drilling workbooks.
-- **Phases**: 0 spec + real past projects with actual dates → 1 engine + golden tests →
-  2 DB, projects/boreholes, tracker, import → 3 lab dashboard, actuals drive forecasts →
-  4 deploy, logins, backups, exports. Keep Excel in use until phase 3 matches it.
-- Open decisions (ask the user): who builds it; office network vs cloud hosting; users/roles;
-  whether actuals override forecasts from day one.
+- **Phases**: 0 spec + real past projects with actual dates → 1 engine + golden tests (done) →
+  2 desktop app: projects/boreholes, tracker, lab dashboard, Excel export (v0.2.0) →
+  3 actuals drive forecasts, import of existing drilling workbooks. Keep Excel in use until the app
+  has been checked against the real workbooks and past projects.
+- Open decision (ask the user): whether actual dates override forecasts (and re-sort the lab queue).
 
 ## Engine status (phase 1)
 
@@ -254,6 +258,32 @@ Lab Master's days/week or holidays differ from a drilling sheet's.
 Engine choices not yet confirmed by the user:
 - Input validation rejects duplicate BH IDs within a project and duplicate exception dates;
   `Date(k)` with k < 1 (a zero-length schedule) raises an error.
+
+## Desktop app (`src/geosched_app/`)
+
+- PySide6 (Qt) UI; no chart library (charts are drawn with QPainter in `ui/charts.py`, colours from
+  the dataviz reference palette). Modules: `workspace` (pydantic data model + JSON file), `service`
+  (runs the engine over all projects + Lab Master), `export` (Excel results), `selftest`, `main`,
+  `ui/` (`main_window`, `pages`: dashboard/projects/queue/settings, `project_page`, `common`, `charts`).
+- **All data in one JSON file**, default `Documents\GeoSched\geosched-data.json`, autosaved ~0.4 s
+  after each edit (atomic write; the previous file is kept as `.bak` once per session). A file that
+  can't be read is never overwritten.
+- No calculation logic in the app: it builds `ProjectInput`s, calls `estimate_project` and feeds every
+  project's `lab_export()` rows (in project-list order = paste order) to `run_lab_master`.
+- App-level choices (not calc rules; not yet confirmed by the user):
+  - One **holiday list** (Settings) used by every project and by the Lab Master. A project's own
+    exception rows replace the holiday row on the same date (`merge_exceptions`).
+  - Each project keeps its own copy of field/lab/report settings, copied from the defaults when it is
+    created ("Reset to defaults" re-applies them). The Lab Master has its own settings.
+  - Project codes are unique and required; a project that can't be calculated is shown with an error
+    and left out of the lab queue.
+  - Actual milestone dates are recorded for variance only; they don't drive forecasts yet.
+- `GeoSched.exe --selftest --log FILE` checks golden values and builds the window; exit code 0/1.
+- **Building the exe**: must happen on Windows. `.github/workflows/windows-exe.yml` runs the tests,
+  `python packaging/build.py` (PyInstaller one-file, windowed, icon drawn at build time), self-tests
+  the exe and uploads it to the run; pushing a tag `v*` publishes a release with `GeoSched.exe`.
+  Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
+- Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
 
 ## Excel implementation notes (if editing the workbooks)
 

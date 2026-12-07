@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geosched"
-version = "0.1.0"
-description = "Calculation engine for geotechnical drilling completion-time estimates and the shared lab queue"
+version = "0.2.0"
+description = "Drilling completion-time estimates and the shared lab queue: calculation engine and desktop app"
 requires-python = ">=3.11"
 dependencies = ["pydantic>=2.5"]
 
 [project.optional-dependencies]
+app = ["PySide6-Essentials>=6.6", "openpyxl>=3.1"]
 test = ["pytest>=7"]
+
+[project.gui-scripts]
+geosched-app = "geosched_app.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
