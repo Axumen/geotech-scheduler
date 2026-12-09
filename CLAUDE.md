@@ -303,6 +303,10 @@ Engine choices not yet confirmed by the user:
   (HTTP 403), so the user creates the release on GitHub (new tag, target branch) and CI attaches the exe.
   Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
 - Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
+- Branches: `main` = the last release (v0.3.0 published 09-Dec-26). Work for the next version goes on
+  `desktop-app`, pushed with `[skip ci]` in the commit message: the user asked (09-Dec-26) not to build
+  the exe until they say so. Bump the version and merge into `main` only when the next release is wanted.
+- Next version so far: window/taskbar icon (`ui/icon.py`, the same drawing as the exe icon).
 
 ## Excel implementation notes (if editing the workbooks)
 

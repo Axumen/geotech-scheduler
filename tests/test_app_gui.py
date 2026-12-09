@@ -191,3 +191,14 @@ def test_excel_export(win, tmp_path):
     projects = {r[0]: r for r in wb["Projects"].iter_rows(min_row=2, values_only=True)}
     assert projects["GEO-26-102"][5].date() == D(5, "Jan", 2027)
     assert wb["Lab queue"].max_row == 18  # header + 17 deliveries
+
+
+def test_window_has_the_app_icon(win, qapp):
+    from geosched_app.ui.icon import ICON_SIZES, draw_icon
+
+    assert not qapp.windowIcon().isNull() and not win.windowIcon().isNull()
+    sizes = {(s.width(), s.height()) for s in qapp.windowIcon().availableSizes()}
+    assert {(n, n) for n in ICON_SIZES} <= sizes
+    small = draw_icon(16)
+    assert (small.width(), small.height()) == (16, 16)
+    assert small.pixelColor(8, 2).alpha() > 0 and small.pixelColor(0, 0).alpha() == 0  # rounded corner

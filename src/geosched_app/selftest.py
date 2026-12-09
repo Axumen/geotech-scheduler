@@ -51,8 +51,8 @@ def _window_check(lines: list[str]) -> None:
         win.resize(1280, 800)
         shot = win.grab()
         win.save_now()
-        ok = path.exists() and not shot.isNull()
-        lines.append(f"{'PASS' if ok else 'FAIL'}  window builds, pages render, data file saves")
+        ok = path.exists() and not shot.isNull() and not win.windowIcon().isNull()
+        lines.append(f"{'PASS' if ok else 'FAIL'}  window builds, pages render, data file saves, icon set")
         if not ok:
             raise RuntimeError("window check failed")
         win.close()

@@ -17,10 +17,13 @@ def make_app(argv: list[str]):
     from PySide6.QtWidgets import QApplication
 
     from .ui.common import APP_STYLE
+    from .ui.icon import app_icon
 
+    _windows_taskbar_id()
     app = QApplication.instance() or QApplication(argv)
     app.setApplicationName("GeoSched")
     app.setOrganizationName("GeoSched")
+    app.setWindowIcon(app_icon())  # title bar, taskbar and dialogs
     app.setStyle("Fusion")
     try:  # keep the light look even when Windows is in dark mode (Qt >= 6.8)
         app.styleHints().setColorScheme(Qt.ColorScheme.Light)
@@ -28,6 +31,19 @@ def make_app(argv: list[str]):
         pass
     app.setStyleSheet(APP_STYLE)
     return app
+
+
+def _windows_taskbar_id() -> None:
+    """Give the process its own taskbar identity on Windows, so the taskbar shows the GeoSched
+    icon even when the app is run from Python rather than from GeoSched.exe."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GeoSched.GeoSched")
+    except (AttributeError, OSError):
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:

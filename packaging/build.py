@@ -16,31 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def make_icon(path: Path) -> None:
-    """Draw the app icon (soil layers and a borehole) and save it as .ico."""
+    """Save the app icon (the same drawing as the window icon) as .ico for the exe file."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QPointF, QRectF, Qt
-    from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath, QPolygonF
+    sys.path.insert(0, str(ROOT / "src"))
+    from PySide6.QtGui import QGuiApplication
+
+    from geosched_app.ui.icon import draw_icon
 
     _app = QGuiApplication.instance() or QGuiApplication([])
-    size = 256
-    img = QImage(size, size, QImage.Format_ARGB32)
-    img.fill(Qt.transparent)
-    p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
-    clip = QPainterPath()
-    clip.addRoundedRect(QRectF(8, 8, 240, 240), 48, 48)
-    p.setClipPath(clip)
-    p.fillRect(QRectF(8, 8, 240, 240), QColor("#257de0"))
-    for i, color in enumerate(("#9dc8f7", "#f9b48f", "#f47230")):
-        p.fillRect(QRectF(8, 112 + i * 46, 240, 46), QColor(color))
-    p.setClipping(False)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#ffffff"))
-    p.drawRoundedRect(QRectF(114, 40, 28, 170), 8, 8)
-    p.drawPolygon(QPolygonF([QPointF(108, 200), QPointF(148, 200), QPointF(128, 232)]))
-    p.end()
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not img.save(str(path), "ICO"):
+    if not draw_icon(256).save(str(path), "ICO"):
         raise RuntimeError(f"could not write {path}")
 
 
