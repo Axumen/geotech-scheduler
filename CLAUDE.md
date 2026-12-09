@@ -309,8 +309,8 @@ Engine choices not yet confirmed by the user:
 - Next version so far: window/taskbar icon (`ui/icon.py`, the same drawing as the exe icon). Icon design
   (user choice 09-Dec-26, "B"): SPT tripod with crown pulley, hammer on the rods and a blunt split-spoon
   sampler, standing on the soil-layer tile; it replaced a white arrow the user found too sharp and not
-  geotech enough. A variant with Gantt bars in the soil layers (rods = today line) was shown; B stays
-  unless the user picks it.
+  geotech enough. Gantt-in-the-soil-layers variants were tried (rods as the today line); the user
+  kept B (09-Dec-26).
 
 ## Excel implementation notes (if editing the workbooks)
 
