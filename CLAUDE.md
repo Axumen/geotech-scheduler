@@ -306,7 +306,11 @@ Engine choices not yet confirmed by the user:
 - Branches: `main` = the last release (v0.3.0 published 09-Dec-26). Work for the next version goes on
   `desktop-app`, pushed with `[skip ci]` in the commit message: the user asked (09-Dec-26) not to build
   the exe until they say so. Bump the version and merge into `main` only when the next release is wanted.
-- Next version so far: window/taskbar icon (`ui/icon.py`, the same drawing as the exe icon).
+- Next version so far: window/taskbar icon (`ui/icon.py`, the same drawing as the exe icon). Icon design
+  (user choice 09-Dec-26, "B"): SPT tripod with crown pulley, hammer on the rods and a blunt split-spoon
+  sampler, standing on the soil-layer tile; it replaced a white arrow the user found too sharp and not
+  geotech enough. A variant with Gantt bars in the soil layers (rods = today line) was shown; B stays
+  unless the user picks it.
 
 ## Excel implementation notes (if editing the workbooks)
 
