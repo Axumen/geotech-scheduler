@@ -46,14 +46,54 @@ def main(argv: list[str] | None = None) -> int:
     app = make_app([argv[0], *qt_args])
     from PySide6.QtWidgets import QMessageBox
 
-    from .ui.main_window import MainWindow, default_data_path, open_or_create
+    from .ui.main_window import MainWindow, default_data_path, remembered_data_path
+    from .workspace import open_data_file
 
-    ws, path, error = open_or_create(Path(args.data) if args.data else default_data_path())
-    win = MainWindow(ws, path)
+    path = Path(args.data) if args.data else default_data_path()
+    expected = bool(args.data) or remembered_data_path() is not None
+    if expected and not path.exists():
+        path = find_missing_file(path)
+        if path is None:
+            return 0
+    opened = open_data_file(path)
+    win = MainWindow(opened.ws, opened.path)
     win.show()
-    if error:
-        QMessageBox.warning(win, "GeoSched", error + "\n\nUse File ▸ Open data file… or File ▸ New data file….")
+    if opened.error:
+        QMessageBox.warning(win, "GeoSched", opened.error + "\n\nUse File ▸ Open data file… or File ▸ New data file….")
+    elif opened.notice:
+        QMessageBox.information(win, "Data file upgraded", opened.notice)
     return app.exec()
+
+
+def find_missing_file(path: Path) -> Path | None:
+    """The data file used last time is not there (moved, renamed, OneDrive or USB drive not
+    connected). Ask instead of silently starting with no projects. Returns the file to open, or
+    None to quit."""
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from .workspace import backup_dir
+
+    text = (f"GeoSched can't find its data file:\n{path}\n\nIt may have been moved or renamed, or it is on a "
+            "drive that isn't connected (OneDrive, USB stick, network drive).")
+    backups = backup_dir(path)
+    if backups.is_dir() and any(backups.glob(f"{path.stem} *{path.suffix}")):
+        text += f"\n\nBackup copies are in:\n{backups}"
+    while True:
+        box = QMessageBox(QMessageBox.Warning, "GeoSched", text)
+        b_find = box.addButton("Find the file…", QMessageBox.AcceptRole)
+        b_new = box.addButton("Start a new, empty data file", QMessageBox.DestructiveRole)
+        box.addButton("Quit", QMessageBox.RejectRole)
+        box.setDefaultButton(b_find)
+        box.exec()
+        if box.clickedButton() is b_new:
+            return path
+        if box.clickedButton() is not b_find:
+            return None
+        start = str(path.parent if path.parent.exists() else Path.home())
+        name, _ = QFileDialog.getOpenFileName(None, "Find the GeoSched data file", start,
+                                              "GeoSched data (*.json)")
+        if name:
+            return Path(name)
 
 
 if __name__ == "__main__":

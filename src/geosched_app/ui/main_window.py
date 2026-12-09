@@ -5,8 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QSettings, QStandardPaths, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..export import export_workbook
 from ..service import WorkspaceResult, compute
-from ..workspace import Workspace, add_examples, load_workspace, save_workspace
+from ..workspace import Opened, Workspace, add_examples, backup_dir, open_data_file, save_workspace
 from .pages import DashboardPage, ProjectsPage, QueuePage, SettingsPage
 from .project_page import ProjectPage
 
@@ -35,32 +35,29 @@ def settings_store() -> QSettings:
     return QSettings(APP_NAME, APP_NAME)
 
 
-def default_data_path() -> Path:
+def remembered_data_path() -> Path | None:
+    """The data file used last time, if any."""
     stored = settings_store().value("data_file", "")
-    if stored:
-        return Path(stored)
+    return Path(stored) if stored else None
+
+
+def default_data_path() -> Path:
+    remembered = remembered_data_path()
+    if remembered is not None:
+        return remembered
     docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or str(Path.home())
     return Path(docs) / APP_NAME / "geosched-data.json"
 
 
-def open_or_create(path: Path) -> tuple[Workspace, Path | None, str | None]:
-    """Load ``path``; a missing file starts a new workspace there. A file that can't be read is
-    never overwritten: the workspace then has no file until the user picks one."""
-    if not path.exists():
-        return Workspace(), path, None
-    try:
-        return load_workspace(path), path, None
-    except Exception as exc:  # noqa: BLE001 - shown to the user
-        return Workspace(), None, f"Could not read {path}:\n\n{exc}\n\nThe file was left untouched."
-
-
 class MainWindow(QMainWindow):
-    def __init__(self, ws: Workspace, path: Path | None, autosave: bool = True) -> None:
+    def __init__(self, ws: Workspace, path: Path | None, autosave: bool = True, remember: bool = True) -> None:
         super().__init__()
         self.ws = ws
         self.path = path
         self.autosave = autosave
+        self.remember = remember  # store the file as "the data file" for the next start
         self._backed_up = False
+        self._unsaved = False  # edits made while there is no data file
         self._today_override: dt.date | None = None
         self.result: WorkspaceResult = compute(ws)
         self.setWindowTitle(APP_NAME)
@@ -116,7 +113,9 @@ class MainWindow(QMainWindow):
         m = self.menuBar().addMenu("&File")
         act(m, "New data file…", self.new_file)
         act(m, "Open data file…", self.open_file, QKeySequence.Open)
-        act(m, "Save a copy as…", self.save_copy_as)
+        act(m, "Save data file as…", self.save_as)
+        act(m, "Save a backup copy…", self.save_backup_copy)
+        act(m, "Show data file in folder", self.show_data_folder)
         m.addSeparator()
         act(m, "Export results to Excel…", self.export_excel, "Ctrl+E")
         m.addSeparator()
@@ -160,7 +159,10 @@ class MainWindow(QMainWindow):
             return
         self._stale.discard(current)
         self.pages[current].refresh()
-        if self.autosave and self.path is not None:
+        if self.path is None:
+            self._unsaved = True
+            self.save_state.setText("Not saved to a file — use File ▸ Save data file as…")
+        elif self.autosave:
             self.save_state.setText("Saving…")
             self._save_timer.start()
 
@@ -184,12 +186,13 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Save failed", f"Could not save to {self.path}:\n\n{exc}")
             return
         self._backed_up = True
-        settings_store().setValue("data_file", str(self.path))
+        if self.remember:
+            settings_store().setValue("data_file", str(self.path))
         self.save_state.setText(f"Saved {dt.datetime.now():%H:%M:%S} — {self.path}")
 
     def _switch_to(self, ws: Workspace, path: Path | None) -> None:
         self.save_now()
-        self.ws, self.path, self._backed_up = ws, path, False
+        self.ws, self.path, self._backed_up, self._unsaved = ws, path, False, False
         self.result = compute(ws)
         self._stale = set(range(len(self.pages)))
         self._update_title()
@@ -197,36 +200,73 @@ class MainWindow(QMainWindow):
             self.save_now()
         self.show_page(0)
 
+    def _start_dir(self) -> str:
+        return str((self.path or default_data_path()).parent)
+
     def new_file(self) -> None:
-        name, _ = QFileDialog.getSaveFileName(self, "New data file", str(default_data_path().parent), DATA_FILTER)
+        name, _ = QFileDialog.getSaveFileName(self, "New data file", self._start_dir(), DATA_FILTER)
         if name:
             self._switch_to(Workspace(), Path(name))
 
-    def open_file(self) -> None:
-        name, _ = QFileDialog.getOpenFileName(self, "Open data file", str(default_data_path().parent), DATA_FILTER)
-        if not name:
-            return
-        try:
-            ws = load_workspace(name)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "Open data file", f"Could not read {name}:\n\n{exc}")
-            return
-        self._switch_to(ws, Path(name))
+    def load_path(self, path: Path) -> Opened:
+        """Open a data file; on success the window switches to it. Shows nothing itself."""
+        opened = open_data_file(path)
+        if opened.error is None:
+            self._switch_to(opened.ws, opened.path)
+        return opened
 
-    def save_copy_as(self) -> None:
-        name, _ = QFileDialog.getSaveFileName(self, "Save a copy as", str(default_data_path().parent), DATA_FILTER)
+    def open_file(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(self, "Open data file", self._start_dir(), DATA_FILTER)
         if not name:
+            return
+        opened = self.load_path(Path(name))
+        if opened.error:
+            QMessageBox.warning(self, "Open data file", opened.error)
+        elif opened.notice:
+            QMessageBox.information(self, "Data file upgraded", opened.notice)
+
+    def save_as(self) -> None:
+        """Move to a new data file: save everything there and keep working on it."""
+        name, _ = QFileDialog.getSaveFileName(self, "Save data file as", self._start_dir(), DATA_FILTER)
+        if not name or (self.path is not None and Path(name).resolve() == self.path.resolve()):
             return
         self.save_now()
-        self.path, self._backed_up = Path(name), False
+        self.path, self._backed_up, self._unsaved = Path(name), False, False
         self.save_now()
         self._update_title()
-        self.save_now()
         self._stale = set(range(len(self.pages)))
         self.show_page(self.stack.currentIndex())
 
+    def write_backup_copy(self, path: Path) -> bool:
+        """Write the current data to ``path`` and keep working on the current file."""
+        self.save_now()
+        try:
+            save_workspace(self.ws, path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Save a backup copy", f"Could not write {path}:\n\n{exc}")
+            return False
+        self.statusBar().showMessage(f"Backup copy saved to {path}", 8000)
+        return True
+
+    def save_backup_copy(self) -> None:
+        stem = self.path.stem if self.path else "geosched-data"
+        start = Path(self._start_dir()) / f"{stem} copy {self.today():%Y-%m-%d}.json"
+        name, _ = QFileDialog.getSaveFileName(self, "Save a backup copy", str(start), DATA_FILTER)
+        if name and (self.path is None or Path(name).resolve() != self.path.resolve()):
+            self.write_backup_copy(Path(name))
+
+    def show_data_folder(self) -> None:
+        if self.path is None:
+            self.show_error("There is no data file yet — use File ▸ Save data file as…")
+            return
+        folder = self.path.parent
+        if not folder.exists():
+            self.show_error(f"Folder not found: {folder}")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
     def export_excel(self) -> None:
-        start = str(default_data_path().parent / f"GeoSched results {self.today():%Y-%m-%d}.xlsx")
+        start = str(Path(self._start_dir()) / f"GeoSched results {self.today():%Y-%m-%d}.xlsx")
         name, _ = QFileDialog.getSaveFileName(self, "Export results to Excel", start, "Excel workbook (*.xlsx)")
         if not name:
             return
@@ -251,9 +291,22 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, f"About {APP_NAME}",
                           f"<b>{APP_NAME} {__version__}</b><br>Drilling completion-time estimates and the "
                           "shared lab queue.<br><br>"
-                          f"Data file: {self.path or 'not saved'}")
+                          f"Data file: {self.path or 'not saved'}<br>"
+                          f"Backups: {backup_dir(self.path) if self.path else '—'}")
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._save_timer.isActive():
             self.save_now()
+        if self.path is None and self._unsaved:
+            answer = QMessageBox.question(
+                self, APP_NAME, "Your changes are not saved in a data file. Save them before closing?",
+                QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+            if answer == QMessageBox.Cancel:
+                event.ignore()
+                return
+            if answer == QMessageBox.Save:
+                self.save_as()
+                if self.path is None:
+                    event.ignore()
+                    return
         super().closeEvent(event)

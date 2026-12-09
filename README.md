@@ -9,9 +9,23 @@ and golden test values come from [CLAUDE.md](CLAUDE.md).
 1. Open the repository's **Releases** page and download `GeoSched.exe` from the newest release.
 2. Run it. Nothing needs to be installed. The first time, Windows may say *"Windows protected your
    PC"* because the app isn't code-signed: click **More info ▸ Run anyway**.
-3. Your data is kept in one file, `Documents\GeoSched\geosched-data.json`, and saved after every
-   change. The previous version stays next to it as `.bak`. To back up your projects, copy that
-   file somewhere safe, or move it into a OneDrive folder with **File ▸ Save a copy as…**.
+3. Your projects and settings are kept in one data file outside the program,
+   `Documents\GeoSched\geosched-data.json`, saved after every change.
+
+### Your data file
+
+- **Updating the app never touches your data.** Replace `GeoSched.exe` with the new one and run it;
+  it opens the same data file. A file saved by an older GeoSched is upgraded when it is opened, and
+  the original is copied into the `backups` folder first.
+- An older GeoSched won't open a file saved by a newer one. It tells you to download the latest exe
+  and leaves the file alone.
+- The `backups` folder next to the data file gets a copy of the file the first time GeoSched saves
+  in each session. The newest 30 copies are kept, and copies made before an upgrade are never deleted.
+- **File ▸ Save data file as…** moves your data to a new file (for example in a OneDrive folder) and
+  keeps working there. **File ▸ Save a backup copy…** writes a copy and keeps working on the current
+  file. **File ▸ Show data file in folder** opens the folder.
+- If the data file has been moved, or is on a drive that isn't connected, GeoSched asks you to find
+  it. It doesn't quietly start with an empty project list.
 
 Every push to GitHub also builds the exe. It's attached to that run on the **Actions** tab as
 `GeoSched-windows`.
@@ -24,7 +38,7 @@ Every push to GitHub also builds the exe. It's attached to that run on the **Act
 | **Projects** | All projects; **New project**, duplicate, delete; set **Status = Done** to take a finished project out of the lab queue |
 | **Project page** | Boreholes (yellow cells are inputs), schedule Gantt and phases, the project's own settings, site-only calendar exceptions, milestones (actual vs calculated) |
 | **Lab queue** | Every delivery in the order the lab works on it |
-| **Settings** | Holiday list (re-check each year), lab queue settings, defaults for new projects |
+| **Settings** | Data file and backups, holiday list (re-check each year), lab queue settings, defaults for new projects |
 
 **File ▸ Export results to Excel** writes the project, borehole, queue, weekly, daily-backlog and
 milestone tables to a workbook. **Help ▸ Add example projects** loads examples A, B and C.

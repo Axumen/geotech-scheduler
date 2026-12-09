@@ -480,15 +480,24 @@ class SettingsPage(QWidget):
         self.path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.path_label.setWordWrap(True)
         bl.addWidget(self.path_label)
-        bl.addWidget(hint("Everything is saved automatically to this file. Keep it somewhere that is backed up "
-                          "(e.g. a OneDrive folder). The previous version is kept next to it as .bak."))
+        bl.addWidget(hint("Your projects and settings are kept in this file, not inside the program, so a newer "
+                          "GeoSched.exe opens them as they are. Changes are saved straight away. Before the first "
+                          "save of each session the previous file is copied into the backups folder next to it "
+                          "(the newest 30 copies are kept). Keep the file somewhere that is backed up, such as a "
+                          "OneDrive folder."))
         row = QHBoxLayout()
-        b_open = QPushButton("Open another data file…")
-        b_copy = QPushButton("Save a copy as…")
-        b_open.clicked.connect(self.app.open_file)
-        b_copy.clicked.connect(self.app.save_copy_as)
-        row.addWidget(b_open)
-        row.addWidget(b_copy)
+        buttons = [
+            ("Show in folder", self.app.show_data_folder),
+            ("Open another data file…", self.app.open_file),
+            ("Save data file as…", self.app.save_as),
+            ("Save a backup copy…", self.app.save_backup_copy),
+        ]
+        self.file_buttons = {}
+        for text, slot in buttons:
+            b = QPushButton(text)
+            b.clicked.connect(slot)
+            row.addWidget(b)
+            self.file_buttons[text] = b
         row.addStretch(1)
         bl.addLayout(row)
         lay.addWidget(box)
@@ -538,7 +547,8 @@ class SettingsPage(QWidget):
 
     def refresh(self) -> None:
         self.path_label.setText(str(self.app.path) if self.app.path else
-                                "Not saved to a file — use File ▸ Save a copy as…")
+                                "Not saved to a file — use File ▸ Save data file as…")
+        self.file_buttons["Show in folder"].setEnabled(self.app.path is not None)
         s = self.app.ws.settings
         self.hol_model.set_rows(s.holidays)
         fit_height(self.hol_table, max_rows=25)

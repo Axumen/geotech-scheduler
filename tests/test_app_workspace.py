@@ -36,10 +36,11 @@ def test_save_and_load_round_trip(tmp_path):
     path = tmp_path / "data" / "geosched.json"
     save_workspace(ws, path)
     save_workspace(ws, path, backup=True)
-    assert path.with_name("geosched.json.bak").exists()
+    assert len(list((path.parent / "backups").iterdir())) == 1
     assert not path.with_name("geosched.json.tmp").exists()
     again = load_workspace(path)
-    assert again == ws
+    assert again.saved_by.startswith("GeoSched ")
+    assert again.model_dump(exclude={"saved_by"}) == ws.model_dump(exclude={"saved_by"})
     assert compute(again).master.excluded_codes == ("GEO-26-102",)
 
 

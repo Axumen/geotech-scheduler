@@ -29,6 +29,7 @@ for a single user, built on the calculation engine (see "Desktop app").
 | `packaging/` | — | PyInstaller build (`build.py`, `launcher.py`) and release notes |
 | `.github/workflows/windows-exe.yml` | — | Builds, self-tests and releases `GeoSched.exe` on Windows |
 | `tests/` | — | pytest: golden cases, one test per rule, app data layer and Qt smoke tests |
+| `tests/data/` | — | Sample data files of every format (never edit; see "Data file compatibility") |
 
 Transfer between them: copy the drilling sheet's **LabExport rows (columns A–N)** and
 Paste Special → Values into the Lab Master **Data** tab.
@@ -233,7 +234,8 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
   Project page (milestones calc vs actual, field + lab Gantt, borehole table, inputs), Lab queue
   (per-delivery work list with actual received dates), Settings; import of existing drilling workbooks.
 - **Phases**: 0 spec + real past projects with actual dates → 1 engine + golden tests (done) →
-  2 desktop app: projects/boreholes, tracker, lab dashboard, Excel export (v0.2.0) →
+  2 desktop app: projects/boreholes, tracker, lab dashboard, Excel export (v0.2.0); versioned data
+  file with backups (v0.3.0) →
   3 actuals drive forecasts, import of existing drilling workbooks. Keep Excel in use until the app
   has been checked against the real workbooks and past projects.
 - Open decision (ask the user): whether actual dates override forecasts (and re-sort the lab queue).
@@ -265,9 +267,23 @@ Engine choices not yet confirmed by the user:
   the dataviz reference palette). Modules: `workspace` (pydantic data model + JSON file), `service`
   (runs the engine over all projects + Lab Master), `export` (Excel results), `selftest`, `main`,
   `ui/` (`main_window`, `pages`: dashboard/projects/queue/settings, `project_page`, `common`, `charts`).
-- **All data in one JSON file**, default `Documents\GeoSched\geosched-data.json`, autosaved ~0.4 s
-  after each edit (atomic write; the previous file is kept as `.bak` once per session). A file that
-  can't be read is never overwritten.
+- **All data in one JSON file outside the exe** (user request 09-Dec-26: improve the program without
+  re-entering data), default `Documents\GeoSched\geosched-data.json`, autosaved ~0.4 s after each
+  edit (atomic write). The last file used is remembered (QSettings); if it is missing at start-up the
+  app asks (find it / start a new empty file / quit) instead of starting empty.
+- **Data file compatibility — do not break:**
+  - The file carries `schema_version` (format number) and `saved_by` (e.g. `GeoSched 0.3.0`).
+    Format 1 = v0.2.0, format 2 = v0.3.0 (added `saved_by`).
+  - Any change to what is stored (new/renamed/removed field, changed meaning) bumps
+    `SCHEMA_VERSION` in `workspace.py`, adds a migration `MIGRATIONS[n]` (raw JSON format n → n+1)
+    and adds a sample file `tests/data/geosched-data-format<N>.json` written by that version.
+  - Never edit or delete the sample files: `tests/test_app_data_file.py` must keep loading every one
+    of them with all its data. New fields need defaults that reproduce the old behaviour.
+  - A file from a newer format is refused with "download the latest GeoSched.exe" and left untouched.
+  - Opening an older format first copies the file to `backups\<name> <date time> before upgrade from
+    format N.json` (never pruned), then upgrades in memory; the next save writes the new format.
+- Backups: before the first save of each session the file is copied into a `backups` folder next to
+  it (`<name> YYYY-MM-DD HHMMSS.json`, newest 30 kept). A file that can't be read is never overwritten.
 - No calculation logic in the app: it builds `ProjectInput`s, calls `estimate_project` and feeds every
   project's `lab_export()` rows (in project-list order = paste order) to `run_lab_master`.
 - App-level choices (not calc rules; not yet confirmed by the user):
@@ -279,6 +295,7 @@ Engine choices not yet confirmed by the user:
     and left out of the lab queue.
   - Actual milestone dates are recorded for variance only; they don't drive forecasts yet.
 - `GeoSched.exe --selftest --log FILE` checks golden values and builds the window; exit code 0/1.
+  It saves only to a temporary file and does not change the remembered data file.
 - **Building the exe**: must happen on Windows. `.github/workflows/windows-exe.yml` runs the tests,
   `python packaging/build.py` (PyInstaller one-file, windowed, icon drawn at build time), self-tests
   the exe and uploads it to the run. Publishing a release on GitHub (or pushing a tag `v*`) makes the

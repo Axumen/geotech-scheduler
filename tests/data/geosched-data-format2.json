@@ -1,0 +1,392 @@
+{
+  "schema_version": 2,
+  "saved_by": "GeoSched 0.3.0",
+  "settings": {
+    "field": {
+      "hours_per_day": 8.0,
+      "days_per_week": 6,
+      "mobilization_days": 2.0,
+      "demobilization_days": 1.0,
+      "spt_interval_m": 1.5,
+      "soil_advance_m_per_hr": 2.5,
+      "hr_per_spt": 0.33,
+      "hr_per_ud": 0.75,
+      "rock_coring_m_per_hr": 0.75,
+      "setup_hr": 3.0,
+      "move_hr": 2.0,
+      "completion_hr": 2.0,
+      "contingency_pct": 0.15
+    },
+    "lab": {
+      "days_per_week": 6,
+      "spt_per_day": 10.0,
+      "ud_per_day": 2.0,
+      "rock_per_day": 4.0,
+      "capacity_factor": 1.0,
+      "test_cycle_days": 3.0,
+      "spt_tested_pct": 1.0,
+      "delivery_lag_days": 1
+    },
+    "report": {
+      "mode": "calendar",
+      "period_days": 28
+    },
+    "master": {
+      "days_per_week": 6,
+      "spt_per_day": 10.0,
+      "ud_per_day": 2.0,
+      "rock_per_day": 4.0,
+      "capacity_factor": 1.0,
+      "test_cycle_days": 3.0,
+      "busy_backlog": 6.0,
+      "overload_backlog": 10.0,
+      "tight_margin_days": 7,
+      "chart_start": null,
+      "exceptions": []
+    },
+    "holidays": [
+      {
+        "day": "2026-11-30",
+        "description": "Bonifacio Day",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2026-12-08",
+        "description": "Feast of the Immaculate Conception",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2026-12-25",
+        "description": "Christmas Day",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2026-12-30",
+        "description": "Rizal Day",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2027-01-01",
+        "description": "New Year's Day",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2027-03-25",
+        "description": "Maundy Thursday",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2027-03-26",
+        "description": "Good Friday",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2027-04-09",
+        "description": "Araw ng Kagitingan",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2027-05-01",
+        "description": "Labor Day",
+        "field": "Off",
+        "lab": "Off"
+      },
+      {
+        "day": "2027-06-12",
+        "description": "Independence Day",
+        "field": "Off",
+        "lab": "Off"
+      }
+    ]
+  },
+  "projects": [
+    {
+      "code": "GEO-26-101",
+      "name": "Example A",
+      "status": "In progress",
+      "start_date": "2026-11-16",
+      "boreholes": [
+        {
+          "bh_id": "BH-1",
+          "rig": 1,
+          "soil_depth_m": 30.0,
+          "rock_length_m": 0.0,
+          "n_ud": 2,
+          "n_rock_specimens": 0,
+          "difficulty": 1.0
+        },
+        {
+          "bh_id": "BH-2",
+          "rig": 1,
+          "soil_depth_m": 24.0,
+          "rock_length_m": 6.0,
+          "n_ud": 1,
+          "n_rock_specimens": 2,
+          "difficulty": 1.0
+        },
+        {
+          "bh_id": "BH-3",
+          "rig": 1,
+          "soil_depth_m": 30.0,
+          "rock_length_m": 0.0,
+          "n_ud": 2,
+          "n_rock_specimens": 0,
+          "difficulty": 1.0
+        },
+        {
+          "bh_id": "BH-4",
+          "rig": 2,
+          "soil_depth_m": 20.0,
+          "rock_length_m": 10.0,
+          "n_ud": 0,
+          "n_rock_specimens": 3,
+          "difficulty": 1.2
+        },
+        {
+          "bh_id": "BH-5",
+          "rig": 2,
+          "soil_depth_m": 30.0,
+          "rock_length_m": 0.0,
+          "n_ud": 2,
+          "n_rock_specimens": 0,
+          "difficulty": 1.0
+        },
+        {
+          "bh_id": "BH-6",
+          "rig": 2,
+          "soil_depth_m": 25.0,
+          "rock_length_m": 5.0,
+          "n_ud": 1,
+          "n_rock_specimens": 2,
+          "difficulty": 1.0
+        }
+      ],
+      "field": {
+        "hours_per_day": 8.0,
+        "days_per_week": 6,
+        "mobilization_days": 2.0,
+        "demobilization_days": 1.0,
+        "spt_interval_m": 1.5,
+        "soil_advance_m_per_hr": 2.5,
+        "hr_per_spt": 0.33,
+        "hr_per_ud": 0.75,
+        "rock_coring_m_per_hr": 0.75,
+        "setup_hr": 3.0,
+        "move_hr": 2.0,
+        "completion_hr": 2.0,
+        "contingency_pct": 0.15
+      },
+      "lab": {
+        "days_per_week": 6,
+        "spt_per_day": 10.0,
+        "ud_per_day": 2.0,
+        "rock_per_day": 4.0,
+        "capacity_factor": 1.0,
+        "test_cycle_days": 3.0,
+        "spt_tested_pct": 1.0,
+        "delivery_lag_days": 1
+      },
+      "report": {
+        "mode": "calendar",
+        "period_days": 30
+      },
+      "exceptions": [
+        {
+          "day": "2026-11-22",
+          "description": "Sunday worked on site",
+          "field": "Work",
+          "lab": null
+        }
+      ],
+      "actual": {
+        "field_complete": "2026-12-08",
+        "mobilization_start": "2026-11-16"
+      }
+    },
+    {
+      "code": "GEO-26-102",
+      "name": "Example B",
+      "status": "Done",
+      "start_date": "2026-11-25",
+      "boreholes": [
+        {
+          "bh_id": "BH-1",
+          "rig": 1,
+          "soil_depth_m": 30.0,
+          "rock_length_m": 0.0,
+          "n_ud": 2,
+          "n_rock_specimens": 0,
+          "difficulty": null
+        },
+        {
+          "bh_id": "BH-2",
+          "rig": 2,
+          "soil_depth_m": 25.0,
+          "rock_length_m": 0.0,
+          "n_ud": 1,
+          "n_rock_specimens": 0,
+          "difficulty": null
+        },
+        {
+          "bh_id": "BH-3",
+          "rig": 1,
+          "soil_depth_m": 30.0,
+          "rock_length_m": 0.0,
+          "n_ud": 2,
+          "n_rock_specimens": 0,
+          "difficulty": null
+        },
+        {
+          "bh_id": "BH-4",
+          "rig": 2,
+          "soil_depth_m": 25.0,
+          "rock_length_m": 0.0,
+          "n_ud": 1,
+          "n_rock_specimens": 0,
+          "difficulty": null
+        },
+        {
+          "bh_id": "BH-5",
+          "rig": 1,
+          "soil_depth_m": 30.0,
+          "rock_length_m": 0.0,
+          "n_ud": 2,
+          "n_rock_specimens": 0,
+          "difficulty": null
+        }
+      ],
+      "field": {
+        "hours_per_day": 8.0,
+        "days_per_week": 6,
+        "mobilization_days": 2.0,
+        "demobilization_days": 1.0,
+        "spt_interval_m": 1.5,
+        "soil_advance_m_per_hr": 2.5,
+        "hr_per_spt": 0.33,
+        "hr_per_ud": 0.75,
+        "rock_coring_m_per_hr": 0.75,
+        "setup_hr": 3.0,
+        "move_hr": 2.0,
+        "completion_hr": 2.0,
+        "contingency_pct": 0.15
+      },
+      "lab": {
+        "days_per_week": 6,
+        "spt_per_day": 10.0,
+        "ud_per_day": 2.0,
+        "rock_per_day": 4.0,
+        "capacity_factor": 1.0,
+        "test_cycle_days": 3.0,
+        "spt_tested_pct": 1.0,
+        "delivery_lag_days": 1
+      },
+      "report": {
+        "mode": "calendar",
+        "period_days": 30
+      },
+      "exceptions": [],
+      "actual": {}
+    },
+    {
+      "code": "GEO-26-103",
+      "name": "Example C",
+      "status": "In progress",
+      "start_date": "2027-01-11",
+      "boreholes": [
+        {
+          "bh_id": "BH-1",
+          "rig": 1,
+          "soil_depth_m": 15.0,
+          "rock_length_m": 8.0,
+          "n_ud": 1,
+          "n_rock_specimens": 3,
+          "difficulty": 1.1
+        },
+        {
+          "bh_id": "BH-2",
+          "rig": 2,
+          "soil_depth_m": 18.0,
+          "rock_length_m": 6.0,
+          "n_ud": 1,
+          "n_rock_specimens": 3,
+          "difficulty": 1.1
+        },
+        {
+          "bh_id": "BH-3",
+          "rig": 3,
+          "soil_depth_m": 12.0,
+          "rock_length_m": 10.0,
+          "n_ud": 1,
+          "n_rock_specimens": 4,
+          "difficulty": 1.1
+        },
+        {
+          "bh_id": "BH-4",
+          "rig": 1,
+          "soil_depth_m": 15.0,
+          "rock_length_m": 8.0,
+          "n_ud": 1,
+          "n_rock_specimens": 3,
+          "difficulty": 1.1
+        },
+        {
+          "bh_id": "BH-5",
+          "rig": 2,
+          "soil_depth_m": 18.0,
+          "rock_length_m": 6.0,
+          "n_ud": 1,
+          "n_rock_specimens": 3,
+          "difficulty": 1.1
+        },
+        {
+          "bh_id": "BH-6",
+          "rig": 3,
+          "soil_depth_m": 12.0,
+          "rock_length_m": 10.0,
+          "n_ud": 1,
+          "n_rock_specimens": 4,
+          "difficulty": null
+        }
+      ],
+      "field": {
+        "hours_per_day": 8.0,
+        "days_per_week": 6,
+        "mobilization_days": 2.0,
+        "demobilization_days": 1.0,
+        "spt_interval_m": 1.5,
+        "soil_advance_m_per_hr": 2.5,
+        "hr_per_spt": 0.33,
+        "hr_per_ud": 0.75,
+        "rock_coring_m_per_hr": 0.75,
+        "setup_hr": 3.0,
+        "move_hr": 2.0,
+        "completion_hr": 2.0,
+        "contingency_pct": 0.15
+      },
+      "lab": {
+        "days_per_week": 6,
+        "spt_per_day": 10.0,
+        "ud_per_day": 2.0,
+        "rock_per_day": 4.0,
+        "capacity_factor": 1.0,
+        "test_cycle_days": 3.0,
+        "spt_tested_pct": 1.0,
+        "delivery_lag_days": 1
+      },
+      "report": {
+        "mode": "calendar",
+        "period_days": 21
+      },
+      "exceptions": [],
+      "actual": {}
+    }
+  ]
+}

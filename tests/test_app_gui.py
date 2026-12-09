@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -15,8 +16,10 @@ from PySide6.QtCore import Qt  # noqa: E402
 from conftest import D  # noqa: E402
 from geosched_app.export import export_workbook  # noqa: E402
 from geosched_app.main import make_app  # noqa: E402
-from geosched_app.ui.main_window import MainWindow, open_or_create  # noqa: E402
-from geosched_app.workspace import example_workspace, load_workspace  # noqa: E402
+from geosched_app.ui.main_window import MainWindow  # noqa: E402
+from geosched_app.workspace import backup_dir, example_workspace, load_workspace, open_data_file  # noqa: E402
+
+FORMAT1 = Path(__file__).parent / "data" / "geosched-data-format1.json"
 
 
 @pytest.fixture(scope="module")
@@ -26,7 +29,7 @@ def qapp():
 
 @pytest.fixture
 def win(qapp, tmp_path):
-    w = MainWindow(example_workspace(), tmp_path / "data.json")
+    w = MainWindow(example_workspace(), tmp_path / "data.json", remember=False)
     w._today_override = D(7, "Dec", 2026)
     w.changed()
     yield w
@@ -140,9 +143,44 @@ def test_new_project_rename_and_delete(win):
 def test_unreadable_file_is_never_overwritten(tmp_path):
     bad = tmp_path / "broken.json"
     bad.write_text("{not json", encoding="utf-8")
-    ws, path, error = open_or_create(bad)
-    assert path is None and "Could not read" in error
+    opened = open_data_file(bad)
+    assert opened.path is None and "left untouched" in opened.error
     assert bad.read_text(encoding="utf-8") == "{not json"
+
+
+def test_window_opens_an_old_data_file_and_saves_it_upgraded(win, tmp_path):
+    old = tmp_path / "old" / "geosched-data.json"
+    old.parent.mkdir()
+    old.write_bytes(FORMAT1.read_bytes())
+    opened = win.load_path(old)
+    assert opened.error is None and opened.notice
+    assert win.path == old and [p.code for p in win.ws.projects] == ["GEO-26-101", "GEO-26-102", "GEO-26-103"]
+    assert win.result.master.excluded_codes == ("GEO-26-102",)
+    win.ws.project("GEO-26-101").name = "Renamed"
+    win.changed()
+    win.save_now()
+    again = load_workspace(old)
+    assert again.project("GEO-26-101").name == "Renamed"
+    names = sorted(p.name for p in backup_dir(old).iterdir())
+    assert len(names) == 2  # the original before the upgrade + the automatic backup before the first save
+    assert any(n.endswith(" before upgrade from format 1.json") for n in names)
+
+
+def test_backup_copy_keeps_working_on_the_same_file(win, tmp_path):
+    working = win.path
+    copy = tmp_path / "copy.json"
+    assert win.write_backup_copy(copy)
+    assert win.path == working and copy.exists()
+    assert [p.code for p in load_workspace(copy).projects] == [p.code for p in win.ws.projects]
+
+
+def test_edits_without_a_data_file_are_flagged(qapp):
+    w = MainWindow(example_workspace(), None, remember=False)
+    w.ws.project("GEO-26-101").name = "x"
+    w.changed()
+    assert w._unsaved and "Not saved" in w.save_state.text()
+    w._unsaved = False  # don't prompt on close in the test
+    w.close()
 
 
 def test_excel_export(win, tmp_path):

@@ -44,7 +44,7 @@ def _window_check(lines: list[str]) -> None:
     make_app([sys.argv[0]])
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "selftest.json"
-        win = MainWindow(example_workspace(), path)
+        win = MainWindow(example_workspace(), path, remember=False)  # don't replace the user's data file
         for i in range(len(win.pages) - 1):
             win.show_page(i)
         win.open_project("GEO-26-101")
