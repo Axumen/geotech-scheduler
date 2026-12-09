@@ -22,6 +22,7 @@ from .. import __version__
 from ..export import export_workbook
 from ..service import WorkspaceResult, compute
 from ..workspace import Opened, Workspace, add_examples, backup_dir, open_data_file, save_workspace
+from .notes import GuideDialog, notes_switch
 from .pages import DashboardPage, ProjectsPage, QueuePage, SettingsPage
 from .project_page import ProjectPage
 
@@ -59,6 +60,9 @@ class MainWindow(QMainWindow):
         self._backed_up = False
         self._unsaved = False  # edits made while there is no data file
         self._today_override: dt.date | None = None
+        self.guide: GuideDialog | None = None
+        if remember:  # notes on or off, as the user left them
+            notes_switch().set(settings_store().value("show_notes", True, type=bool))
         self.result: WorkspaceResult = compute(ws)
         self.setWindowTitle(APP_NAME)
         self.resize(1360, 860)
@@ -121,6 +125,14 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         act(m, "Exit", self.close, QKeySequence.Quit)
         m = self.menuBar().addMenu("&Help")
+        act(m, "User guide", self.show_guide, "F1")
+        self.notes_action = QAction("Show notes on pages", self)
+        self.notes_action.setCheckable(True)
+        self.notes_action.setChecked(notes_switch().visible)
+        self.notes_action.toggled.connect(notes_switch().set)
+        m.addAction(self.notes_action)
+        notes_switch().changed.connect(self._notes_switched)
+        m.addSeparator()
         act(m, "Add example projects (A, B, C)", self.add_examples)
         act(m, "About GeoSched", self.about)
 
@@ -142,6 +154,22 @@ class MainWindow(QMainWindow):
         if index in self._stale:
             self._stale.discard(index)
             self.pages[index].refresh()
+
+    def show_guide(self) -> None:
+        if self.guide is None:
+            self.guide = GuideDialog(self)
+        self.guide.show()
+        self.guide.raise_()
+        self.guide.activateWindow()
+
+    def _notes_switched(self, visible: bool) -> None:
+        self.notes_action.blockSignals(True)
+        self.notes_action.setChecked(visible)
+        self.notes_action.blockSignals(False)
+        if self.remember:
+            settings_store().setValue("show_notes", visible)
+        if not visible:
+            self.statusBar().showMessage("Notes hidden. Help ▸ Show notes on pages brings them back.", 8000)
 
     def open_project(self, code: str) -> None:
         self.project_page.open(code)

@@ -40,6 +40,10 @@ Every push to GitHub also builds the exe. It's attached to that run on the **Act
 | **Lab queue** | Every delivery in the order the lab works on it |
 | **Settings** | Data file and backups, holiday list (re-check each year), lab queue settings, defaults for new projects |
 
+Each page has **Notes** at the top explaining how to use it, and every setting has a note beside it,
+like the notes in the workbooks. **Help ▸ User guide** (F1) explains how the dates are worked out, with
+examples. **Help ▸ Show notes on pages** hides or shows the notes.
+
 **File ▸ Export results to Excel** writes the project, borehole, queue, weekly, daily-backlog and
 milestone tables to a workbook. **Help ▸ Add example projects** loads examples A, B and C.
 

@@ -36,13 +36,13 @@ from .common import (
     fit_height,
     fmt_date,
     from_qdate,
-    hint,
     make_table,
     parse_date,
     status_text,
     to_qdate,
     updated,
 )
+from .notes import NotesBox
 from .pages import exception_columns, next_free_day, scroll_page, settings_columns, signed
 
 if TYPE_CHECKING:
@@ -146,8 +146,7 @@ class ProjectPage(QWidget):
     def _boreholes_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(hint("Boreholes on the same rig are drilled one after another, in this order. "
-                           "f = difficulty factor (blank = 1.0). Yellow cells are inputs; double-click to edit."))
+        lay.addWidget(NotesBox("project.boreholes"))
 
         def num(name, **kw):
             return lambda bh, v: updated(bh, **{name: v})
@@ -193,6 +192,7 @@ class ProjectPage(QWidget):
     def _schedule_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
+        lay.addWidget(NotesBox("project.schedule"))
         self.gantt = GanttChart()
         lay.addWidget(self.gantt)
         self.phase_model = RowsModel([
@@ -209,7 +209,7 @@ class ProjectPage(QWidget):
     def _settings_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(hint("This project's own settings. They start as a copy of the defaults on the Settings page."))
+        lay.addWidget(NotesBox("project.settings"))
         self.forms = settings_columns(lay, self._set_setting, self.app.show_error)
         reset = QPushButton("Reset to defaults…")
         reset.clicked.connect(self._reset_settings)
@@ -222,9 +222,7 @@ class ProjectPage(QWidget):
     def _exceptions_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(hint("Dates for this project only, e.g. a Sunday worked on site or a site-only day off. "
-                           "The holiday list on the Settings page applies automatically; a row here replaces "
-                           "the holiday row on the same date."))
+        lay.addWidget(NotesBox("project.exceptions"))
         self.ex_model = RowsModel(exception_columns())
         self.ex_model.edited.connect(lambda _r: self._exceptions_edited())
         self.ex_model.error.connect(self.app.show_error)
@@ -245,8 +243,7 @@ class ProjectPage(QWidget):
     def _milestones_tab(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        lay.addWidget(hint("Enter actual dates as they happen (dd-mmm-yy; blank to clear). Variance = actual − "
-                           "calculated, + = late. Actual dates are for comparison; forecasts don't use them yet."))
+        lay.addWidget(NotesBox("project.milestones"))
 
         def set_actual(m, v):
             day = parse_date(v)

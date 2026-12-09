@@ -266,7 +266,8 @@ Engine choices not yet confirmed by the user:
 - PySide6 (Qt) UI; no chart library (charts are drawn with QPainter in `ui/charts.py`, colours from
   the dataviz reference palette). Modules: `workspace` (pydantic data model + JSON file), `service`
   (runs the engine over all projects + Lab Master), `export` (Excel results), `selftest`, `main`,
-  `ui/` (`main_window`, `pages`: dashboard/projects/queue/settings, `project_page`, `common`, `charts`).
+  `ui/` (`main_window`, `pages`: dashboard/projects/queue/settings, `project_page`, `common`, `charts`,
+  `notes`: all on-screen guidance text, `icon`).
 - **All data in one JSON file outside the exe** (user request 09-Dec-26: improve the program without
   re-entering data), default `Documents\GeoSched\geosched-data.json`, autosaved ~0.4 s after each
   edit (atomic write). The last file used is remembered (QSettings); if it is missing at start-up the
@@ -311,6 +312,13 @@ Engine choices not yet confirmed by the user:
   sampler, standing on the soil-layer tile; it replaced a white arrow the user found too sharp and not
   geotech enough. Gantt-in-the-soil-layers variants were tried (rods as the today line); the user
   kept B (09-Dec-26).
+- Next version: on-screen guidance like the workbooks' notes (user request 09-Dec-26), all text in
+  `ui/notes.py`: a "Notes" panel at the top of every page and project tab (`PAGE_NOTES`), a note beside
+  every setting (`INPUT_NOTES`, like the Inputs sheet's Notes column; settings forms are now one column),
+  and Help ▸ User guide (F1, `GUIDE_HTML`). Help ▸ Show notes on pages hides/shows them (remembered).
+  Tests require a note for every setting and check the guide's worked examples against the engine.
+  The workbooks' own notes were not available; the wording comes from this file's rules. If the user
+  supplies the workbooks, align the wording with their notes.
 
 ## Excel implementation notes (if editing the workbooks)
 

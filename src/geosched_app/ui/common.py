@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QDoubleSpinBox,
-    QFormLayout,
     QFrame,
+    QGridLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from .notes import NOTES_STYLE, follow_switch, input_note
 
 # --- palette (dataviz reference palette, light mode) ------------------------------------
 SURFACE = "#ffffff"
@@ -331,20 +333,34 @@ class ModelForm(QWidget):
     changed = Signal(object)
     error = Signal(str)
 
-    def __init__(self, specs: list[FieldSpec], parent=None) -> None:
+    def __init__(self, specs: list[FieldSpec], notes: str | None = None, parent=None) -> None:
+        """``notes``: key prefix in ``notes.INPUT_NOTES`` (field, lab, report, master) for the note
+        shown beside each input, like the Notes column next to the workbooks' inputs."""
         super().__init__(parent)
         self.specs = specs
         self.model: BaseModel | None = None
         self.editors: dict[str, QWidget] = {}
-        form = QFormLayout(self)
-        form.setLabelAlignment(Qt.AlignLeft)
-        form.setFieldGrowthPolicy(QFormLayout.FieldsStayAtSizeHint)
-        for spec in specs:
+        self.notes: dict[str, QLabel] = {}
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(6)
+        for row, spec in enumerate(specs):
             w = self._make_editor(spec)
-            if spec.tip:
-                w.setToolTip(spec.tip)
+            note = input_note(notes, spec.name)
+            if spec.tip or note:
+                w.setToolTip(spec.tip or note)
             self.editors[spec.name] = w
-            form.addRow(spec.label, w)
+            grid.addWidget(QLabel(spec.label), row, 0)
+            grid.addWidget(w, row, 1, Qt.AlignLeft)
+            if note:
+                lab = QLabel(note)
+                lab.setObjectName("inputNote")
+                lab.setWordWrap(True)
+                follow_switch(lab)
+                grid.addWidget(lab, row, 2)
+                self.notes[spec.name] = lab
+        grid.setColumnStretch(2, 1)
 
     def _make_editor(self, spec: FieldSpec) -> QWidget:
         if spec.kind == "choice":
@@ -501,6 +517,7 @@ QLabel#kpiSub {{ color: {INK2}; font-size: 9pt; }}
 QLabel#pageTitle {{ font-size: 15pt; font-weight: 600; }}
 QLabel#sectionTitle {{ font-size: 11pt; font-weight: 600; margin-top: 6px; }}
 QLabel#hint {{ color: {INK2}; }}
+{NOTES_STYLE}
 QLabel#banner {{ background: {STATUS_TINT['LATE']}; border: 1px solid #f3b4b4; border-radius: 6px; padding: 8px; }}
 QLabel#warn {{ background: {STATUS_TINT['TIGHT']}; border: 1px solid #f0d58a; border-radius: 6px; padding: 8px; }}
 QTableView {{ background: {SURFACE}; gridline-color: {GRID}; border: 1px solid {BORDER}; border-radius: 6px;

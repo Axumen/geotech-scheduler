@@ -202,3 +202,44 @@ def test_window_has_the_app_icon(win, qapp):
     small = draw_icon(16)
     assert (small.width(), small.height()) == (16, 16)
     assert small.pixelColor(8, 2).alpha() > 0 and small.pixelColor(0, 0).alpha() == 0  # rounded corner
+
+
+def test_every_setting_has_a_note_and_every_page_has_notes(win):
+    from geosched_app.ui.common import FIELD_SPECS, MASTER_SPECS, PROJECT_LAB_SPECS, REPORT_SPECS
+    from geosched_app.ui.notes import PAGE_NOTES, NotesBox, input_note
+
+    for prefix, specs in (("field", FIELD_SPECS), ("lab", PROJECT_LAB_SPECS), ("report", REPORT_SPECS),
+                          ("master", MASTER_SPECS)):
+        missing = [s.name for s in specs if not input_note(prefix, s.name)]
+        assert not missing, f"{prefix} settings without a note: {missing}"
+    shown = {box.key for box in win.findChildren(NotesBox)}
+    assert shown == set(PAGE_NOTES)
+    assert win.project_page.forms["field"].notes["spt_interval_m"].text().startswith("One SPT every")
+
+
+def test_notes_can_be_hidden_and_shown_again(win):
+    from geosched_app.ui.notes import NotesBox, notes_switch
+
+    box = next(b for b in win.findChildren(NotesBox) if b.key == "settings")
+    note = win.settings_page.master_form.notes["busy_backlog"]
+    try:
+        notes_switch().set(False)
+        assert box.isHidden() and note.isHidden() and not win.notes_action.isChecked()
+        win.notes_action.setChecked(True)
+        assert notes_switch().visible and not box.isHidden() and not note.isHidden()
+    finally:
+        notes_switch().set(True)
+
+
+def test_user_guide_opens_and_its_worked_examples_match_the_engine(win):
+    from geosched_app.ui.notes import GUIDE_HTML
+
+    win.show_guide()
+    assert win.guide is not None and "GeoSched user guide" in win.guide.browser.toPlainText()
+    est = win.result.result("GEO-26-101").estimate
+    bh1 = est.boreholes[0]
+    assert f"{bh1.schedule.days:.2f} working days" in GUIDE_HTML  # 30 m soil, 2 UD
+    assert f"{est.field.total_field:.2f} working days" in GUIDE_HTML
+    assert est.field.field_complete.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
+    assert est.report_deadline.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
+    assert f"{bh1.lab.workload:.1f} lab-days" in GUIDE_HTML

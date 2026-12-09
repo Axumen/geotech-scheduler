@@ -54,6 +54,7 @@ from .common import (
     from_qdate,
     updated,
 )
+from .notes import NotesBox
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -130,7 +131,7 @@ class DashboardPage(QWidget):
         self.app = app
         lay = scroll_page(self)
         lay.addWidget(page_title("Lab dashboard"))
-        lay.addWidget(hint("Every project in progress, in one first-come-first-served lab queue."))
+        lay.addWidget(NotesBox("dashboard"))
         self.empty = hint("No projects yet. Add one on the Projects page, or use Help ▸ Add example projects.")
         lay.addWidget(self.empty)
         tiles = QHBoxLayout()
@@ -261,8 +262,7 @@ class ProjectsPage(QWidget):
         self.app = app
         lay = scroll_page(self)
         lay.addWidget(page_title("Projects"))
-        lay.addWidget(hint("Double-click a project to open it. Set a finished project to Done to take it "
-                           "out of the lab queue; its data is kept."))
+        lay.addWidget(NotesBox("projects"))
         bar = QHBoxLayout()
         self.b_new = QPushButton("New project…")
         self.b_open = QPushButton("Open")
@@ -370,7 +370,7 @@ class QueuePage(QWidget):
         self.app = app
         lay = scroll_page(self)
         lay.addWidget(page_title("Lab queue"))
-        lay.addWidget(hint("Every sample delivery in the order the lab works on it (first come, first served)."))
+        lay.addWidget(NotesBox("queue"))
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Show"))
         self.filter = QComboBox()
@@ -444,25 +444,19 @@ def next_free_day(rows: list[CalendarException], start: dt.date) -> dt.date:
 
 
 def settings_columns(parent_layout, on_change, on_error) -> dict[str, ModelForm]:
-    """Field settings on the left, Lab and Report on the right. Returns the forms by key."""
-    row = QHBoxLayout()
-    left, right = QVBoxLayout(), QVBoxLayout()
+    """Field, Lab and Report settings, one under the other, each input with its note beside it
+    (like the workbooks' Inputs sheet). Returns the forms by key."""
     forms = {}
-    for key, title, specs, column in (("field", "Field", FIELD_SPECS, left), ("lab", "Lab", PROJECT_LAB_SPECS, right),
-                                      ("report", "Report", REPORT_SPECS, right)):
+    for key, title, specs in (("field", "Field", FIELD_SPECS), ("lab", "Lab", PROJECT_LAB_SPECS),
+                              ("report", "Report", REPORT_SPECS)):
         g = QGroupBox(title)
         gl = QVBoxLayout(g)
-        form = ModelForm(specs)
+        form = ModelForm(specs, notes=key)
         form.changed.connect(lambda m, k=key: on_change(k, m))
         form.error.connect(on_error)
         gl.addWidget(form)
-        column.addWidget(g)
+        parent_layout.addWidget(g)
         forms[key] = form
-    for column in (left, right):
-        column.addStretch(1)
-        row.addLayout(column)
-    row.addStretch(1)
-    parent_layout.addLayout(row)
     return forms
 
 
@@ -473,6 +467,7 @@ class SettingsPage(QWidget):
         self.app = app
         lay = scroll_page(self)
         lay.addWidget(page_title("Settings"))
+        lay.addWidget(NotesBox("settings"))
 
         box = QGroupBox("Data file")
         bl = QVBoxLayout(box)
@@ -505,8 +500,7 @@ class SettingsPage(QWidget):
         box = QGroupBox("Holidays and exceptions")
         bl = QVBoxLayout(box)
         bl.addWidget(hint("Used by every project and by the lab queue. Off = non-working day, Work = working "
-                          "day on a normal rest day, blank = normal week. Holidays only shift dates; they never "
-                          "change working-day totals. Re-check each year's proclamation."))
+                          "day on a normal rest day, blank = normal week."))
         self.hol_model = RowsModel(exception_columns())
         self.hol_model.edited.connect(lambda _r: self._holidays_edited())
         self.hol_model.error.connect(self.app.show_error)
@@ -527,7 +521,7 @@ class SettingsPage(QWidget):
         bl = QVBoxLayout(box)
         bl.addWidget(hint("Settings of the shared lab queue. Lab/Office days per week should match the projects' "
                           "setting, or deliveries can land on days the lab is closed."))
-        self.master_form = ModelForm(MASTER_SPECS)
+        self.master_form = ModelForm(MASTER_SPECS, notes="master")
         self.master_form.changed.connect(lambda m: self._set("master", m))
         self.master_form.error.connect(self.app.show_error)
         bl.addWidget(self.master_form)
