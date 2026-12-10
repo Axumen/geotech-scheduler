@@ -278,7 +278,8 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
   (per-delivery work list with actual received dates), Settings; import of existing drilling workbooks.
 - **Phases**: 0 spec + real past projects with actual dates → 1 engine + golden tests (done) →
   2 desktop app: projects/boreholes, tracker, lab dashboard, Excel export (v0.2.0); versioned data
-  file with backups (v0.3.0) →
+  file with backups (v0.3.0); icon, on-screen notes and user guide, sortable tables, report-writing
+  load (v0.4.0) →
   3 actuals drive forecasts, import of existing drilling workbooks. Keep Excel in use until the app
   has been checked against the real workbooks and past projects.
 - Open decision (ask the user): whether actual dates override forecasts (and re-sort the lab queue).
@@ -359,23 +360,28 @@ Engine choices not yet confirmed by the user:
   (HTTP 403), so the user creates the release on GitHub (new tag, target branch) and CI attaches the exe.
   Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
 - Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
-- `__version__` on `desktop-app` is `0.4.0.dev0` (so files it writes say so); set `0.4.0` at release.
-- Branches: `main` = the last release (v0.3.0 published 09-Dec-26). Work for the next version goes on
+- `__version__` is `0.4.0` (released 10-Dec-26). When work on the next version starts, set `0.5.0.dev0` on
+  `desktop-app` (so files it writes say so); drop `.dev0` at release.
+- Branches: `main` = the last release (v0.4.0, 10-Dec-26). Work for the next version goes on
   `desktop-app`, pushed with `[skip ci]` in the commit message: the user asked (09-Dec-26) not to build
   the exe until they say so. Bump the version and merge into `main` only when the next release is wanted.
-- Next version so far: window/taskbar icon (`ui/icon.py`, the same drawing as the exe icon). Icon design
+- Releasing (user request 10-Dec-26, "Build and create a release"): set the version, update
+  "New in x.y.z" in `packaging/release-notes.md` (the release body), fast-forward `main` to `desktop-app`
+  and push both without `[skip ci]` (CI builds the exe), then create the release `vX.Y.Z` on `main`;
+  the workflow's release run attaches `GeoSched.exe` and `selftest.log`.
+- v0.4.0: window/taskbar icon (`ui/icon.py`, the same drawing as the exe icon). Icon design
   (user choice 09-Dec-26, "B"): SPT tripod with crown pulley, hammer on the rods and a blunt split-spoon
   sampler, standing on the soil-layer tile; it replaced a white arrow the user found too sharp and not
   geotech enough. Gantt-in-the-soil-layers variants were tried (rods as the today line); the user
   kept B (09-Dec-26).
-- Next version: on-screen guidance like the workbooks' notes (user request 09-Dec-26), all text in
+- v0.4.0: on-screen guidance like the workbooks' notes (user request 09-Dec-26), all text in
   `ui/notes.py`: a "Notes" panel at the top of every page and project tab (`PAGE_NOTES`), a note beside
   every setting (`INPUT_NOTES`, like the Inputs sheet's Notes column; settings forms are now one column),
   and Help ▸ User guide (F1, `GUIDE_HTML`). Help ▸ Show notes on pages hides/shows them (remembered).
   Tests require a note for every setting and check the guide's worked examples against the engine.
   The workbooks' own notes were not available; the wording comes from this file's rules. If the user
   supplies the workbooks, align the wording with their notes.
-- Next version (user request 10-Dec-26): sortable tables, spreadsheet-style entry (type, Enter, next row),
+- v0.4.0 (user request 10-Dec-26): sortable tables, spreadsheet-style entry (type, Enter, next row),
   and the report-writing overload (spec section 8, reworked the same day to the user's answers):
   dashboard "Report writing" section (tiles: writing load today, peak, overload days, reports at risk;
   daily writing-load chart in palette slot 3 aqua `#00b894`; table with writing period, writer-days, load

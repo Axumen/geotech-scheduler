@@ -4,4 +4,4 @@ The calculation rules live in the ``geosched`` engine; this package only stores 
 engine and shows the results.
 """
 
-__version__ = "0.4.0.dev0"  # in development on desktop-app; "0.4.0" at release
+__version__ = "0.4.0"  # released 10-Dec-26; set "0.5.0.dev0" when work on the next version starts
