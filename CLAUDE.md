@@ -139,8 +139,8 @@ workload (lab-days) = nSPT * pct_SPT_tested / out_SPT + nUD / out_UD + n_rock / 
 
 ### 8. Report writing (user requests 10-Dec-26; not in the workbooks)
 - **Writing period** of a report: from the day the shared lab completes the project's last batch
-  (`lab_complete_shared`) to the report deadline, **both days included** (user decision 10-Dec-26: writing
-  starts the same day the lab finishes). `period_days` = office working days in it
+  (`lab_complete_shared`) to the report deadline, **both days included** (user decisions 10-Dec-26: writing
+  starts the same day the lab finishes; the deadline day counts as a writing day). `period_days` = office working days in it
   (`office_days_through(deadline) - office_days_before(lab_complete)`), 0 if the deadline is before the
   lab completes. Writing uses the Lab Master's Lab/Office calendar (office = lab).
 - **Total work** per report (user choice: "fixed amount of days + f(number of boreholes)"):
@@ -206,7 +206,7 @@ each year's proclamation; special non-working days are added by hand.
 - Keep the drilling estimate and the Lab Master separate (for now).
 - Report writing has its own overload check (section 8): writing starts the **same day** the shared lab
   completes the last batch; writer-days (fixed + per borehole) are the report's total work, spread over the
-  office days to the deadline; overloaded when that needs more writer-days a day than the writers can do;
+  office days to the deadline (the deadline day included); overloaded when that needs more writer-days a day than the writers can do;
   1 writer (user answers 10-Dec-26).
 - No cost estimation.
 
@@ -303,9 +303,9 @@ Lab Master's days/week or holidays differ from a drilling sheet's.
 Engine choices not yet confirmed by the user:
 - Input validation rejects duplicate BH IDs within a project and duplicate exception dates;
   `Date(k)` with k < 1 (a zero-length schedule) raises an error.
-- Report writing (section 8): the deadline day counts as a writing day; a load of exactly 100% of the
-  writers' capacity is Busy, not OVERLOADED; Busy from 80%; a report with no office days left is flagged
-  OVERLOADED but adds nothing to the daily writing-load chart.
+- Report writing (section 8): a load of exactly 100% of the writers' capacity is Busy, not OVERLOADED;
+  Busy from 80%; a report with no office days left is flagged OVERLOADED but adds nothing to the daily
+  writing-load chart.
 
 ## Desktop app (`src/geosched_app/`)
 
