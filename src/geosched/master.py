@@ -12,6 +12,7 @@ from .lab import BacklogDay, Batch, QueuedBatch, WeekLoad, daily_backlog, run_qu
 from .models import LabExportRow, MasterSettings, Milestone, TrackerEntry
 from .rounding import r6
 from .status import margin_status
+from .writing import ReportJob, WritingRow, run_writing_queue, writing_deliveries
 
 #: Project-level LabExport columns; repeated on every row of a project.
 _PROJECT_FIELDS = (
@@ -83,6 +84,10 @@ class MasterResult:
     excluded_codes: tuple[str, ...]  # Done on the Tracker
     warnings: tuple[str, ...]
     overload_backlog: float
+    # Report writing (spec section 8): FIFO by shared-lab completion, in writer-days.
+    writing: tuple[WritingRow, ...] = ()
+    writing_backlog: tuple[BacklogDay, ...] = ()
+    report_overload_backlog: float = 10.0
 
     @property
     def total_workload(self) -> float:
@@ -106,6 +111,30 @@ class MasterResult:
     def busiest_week(self) -> WeekLoad | None:
         loaded = [w for w in self.weeks if w.load is not None]
         return max(loaded, key=lambda w: r6(w.load), default=None)  # first wins on ties
+
+    @property
+    def total_writer_days(self) -> float:
+        return sum(w.writer_days for w in self.writing)
+
+    @property
+    def writing_peak(self) -> tuple[float, dt.date | None]:
+        """Highest end-of-day report-writing backlog (writer-days) and the first date it occurs."""
+        best: BacklogDay | None = None
+        for d in self.writing_backlog:
+            if best is None or r6(d.backlog) > r6(best.backlog):
+                best = d
+        return (best.backlog, best.day) if best else (0.0, None)
+
+    @property
+    def writing_overload_days(self) -> int:
+        """Calendar days whose writing backlog is at or above the report-writing overload level."""
+        return sum(1 for d in self.writing_backlog if r6(d.backlog) >= self.report_overload_backlog)
+
+    def report(self, code: str) -> WritingRow:
+        for w in self.writing:
+            if w.code == code:
+                return w
+        raise KeyError(code)
 
     def project(self, code: str) -> ProjectLoad:
         for p in self.projects:
@@ -164,6 +193,8 @@ def run_lab_master(
     backlog: list[BacklogDay] = []
     weeks: list[WeekLoad] = []
     projects: list[ProjectLoad] = []
+    writing: list[WritingRow] = []
+    writing_backlog: list[BacklogDay] = []
     calendar_start: dt.date | None = None
 
     if included:
@@ -222,6 +253,17 @@ def run_lab_master(
                 )
             )
 
+        # Report writing (section 8): from the office day after the shared lab completes.
+        jobs = [ReportJob(p.code, p.lab_complete_shared, p.n_batches, p.report_deadline) for p in projects]
+        writing = run_writing_queue(jobs, settings, lab_cal)
+        arrivals = writing_deliveries(writing, lab_cal)
+        writing_backlog = daily_backlog(arrivals, lab_cal, calendar_start, capacity=settings.report_writers)
+        week_end = monday_of(writing_backlog[-1].day) + dt.timedelta(days=6)
+        if writing_backlog[-1].day != week_end:
+            writing_backlog = daily_backlog(
+                arrivals, lab_cal, calendar_start, end=week_end, capacity=settings.report_writers
+            )
+
     shared_by_code = {p.code: p.lab_complete_shared for p in projects}
     milestones: list[MilestoneRow] = []
     for code in codes_in_data + [c for c in entries if c not in first_row]:
@@ -253,4 +295,7 @@ def run_lab_master(
         excluded_codes=excluded,
         warnings=tuple(warnings),
         overload_backlog=settings.overload_backlog,
+        writing=tuple(writing),
+        writing_backlog=tuple(writing_backlog),
+        report_overload_backlog=settings.report_overload_backlog,
     )

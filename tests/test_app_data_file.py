@@ -32,7 +32,7 @@ from geosched_app.workspace import (
 )
 
 DATA = Path(__file__).parent / "data"
-SAMPLES = {v: DATA / f"geosched-data-format{v}.json" for v in (1, 2)}
+SAMPLES = {v: DATA / f"geosched-data-format{v}.json" for v in (1, 2, 3)}
 
 
 def test_every_format_has_a_sample_file_and_a_migration():
@@ -60,6 +60,11 @@ def test_old_sample_files_load_with_all_their_data(version):
     assert ws.settings.holidays[-1].description == "Independence Day"
     assert ws.settings.master.busy_backlog == 6.0
     assert ws.settings.report.period_days == 28
+    # Format 3 added the report-writing settings; older files get the values of the time.
+    m = ws.settings.master
+    assert (m.report_writers, m.report_base_days, m.report_busy_backlog, m.report_overload_backlog,
+            m.report_tight_days) == (1.0, 3.0, 5.0, 10.0, 2)
+    assert m.report_days_per_borehole == (0.75 if version >= 3 else 0.5)
 
     r = compute(ws)
     assert all(p.error is None for p in r.projects)

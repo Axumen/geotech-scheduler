@@ -191,6 +191,12 @@ def test_excel_export(win, tmp_path):
     projects = {r[0]: r for r in wb["Projects"].iter_rows(min_row=2, values_only=True)}
     assert projects["GEO-26-102"][5].date() == D(5, "Jan", 2027)
     assert wb["Lab queue"].max_row == 18  # header + 17 deliveries
+    assert projects["GEO-26-101"][10].date() == D(28, "Dec", 2026)  # report ready
+    writing = [r for r in wb["Report writing"].iter_rows(min_row=2, values_only=True)]
+    assert [(r[1], r[6].date(), r[9]) for r in writing] == [
+        ("GEO-26-101", D(28, "Dec", 2026), "OK"), ("GEO-26-102", D(12, "Jan", 2027), "OK"),
+        ("GEO-26-103", D(12, "Feb", 2027), "TIGHT")]
+    assert wb["Writing backlog"].max_row > 1
 
 
 def test_window_has_the_app_icon(win, qapp):
@@ -205,11 +211,11 @@ def test_window_has_the_app_icon(win, qapp):
 
 
 def test_every_setting_has_a_note_and_every_page_has_notes(win):
-    from geosched_app.ui.common import FIELD_SPECS, MASTER_SPECS, PROJECT_LAB_SPECS, REPORT_SPECS
+    from geosched_app.ui.common import FIELD_SPECS, MASTER_SPECS, PROJECT_LAB_SPECS, REPORT_SPECS, WRITING_SPECS
     from geosched_app.ui.notes import PAGE_NOTES, NotesBox, input_note
 
     for prefix, specs in (("field", FIELD_SPECS), ("lab", PROJECT_LAB_SPECS), ("report", REPORT_SPECS),
-                          ("master", MASTER_SPECS)):
+                          ("master", MASTER_SPECS), ("master", WRITING_SPECS)):
         missing = [s.name for s in specs if not input_note(prefix, s.name)]
         assert not missing, f"{prefix} settings without a note: {missing}"
     shown = {box.key for box in win.findChildren(NotesBox)}
@@ -243,3 +249,202 @@ def test_user_guide_opens_and_its_worked_examples_match_the_engine(win):
     assert est.field.field_complete.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
     assert est.report_deadline.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
     assert f"{bh1.lab.workload:.1f} lab-days" in GUIDE_HTML
+    w = win.result.report("GEO-26-101")  # A with B and C in the queue
+    for d in (w.lab_complete, w.writing_start, w.report_ready):
+        assert d.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
+    flat = " ".join(GUIDE_HTML.split())
+    assert f"= {w.writer_days:g} writer-days" in flat and f"{w.margin_days} days before the deadline" in flat
+
+
+# --- sorting, Enter moves down, report writing --------------------------------------------
+def headers(model) -> list[str]:
+    return [c.header for c in model.cols]
+
+
+def column(model, header: str) -> list[str]:
+    return [cell(model, r, header) for r in range(model.rowCount())]
+
+
+def click_heading(table, header: str) -> None:
+    """A real mouse click on a column heading (Qt cycles ascending -> descending -> data order)."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+
+    hv = table.horizontalHeader()
+    i = headers(table.model()).index(header)
+    x = hv.sectionViewportPosition(i) + hv.sectionSize(i) // 2
+    QTest.mouseClick(hv.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(x, hv.height() // 2))
+
+
+def test_tables_start_in_data_order_and_sort_by_heading_click(win):
+    win.show()
+    win.open_project("GEO-26-101")
+    page = win.project_page
+    model, table = page.bh_model, page.bh_table
+    assert table.isSortingEnabled() and not model.is_sorted
+    assert column(model, "BH ID") == ["BH-1", "BH-2", "BH-3", "BH-4", "BH-5", "BH-6"]
+    click_heading(table, "Working days")
+    assert model.is_sorted
+    assert column(model, "Working days") == ["3.39", "3.39", "3.39", "3.71", "3.83", "4.72"]
+    assert column(model, "BH ID")[:3] == ["BH-1", "BH-3", "BH-5"]  # ties keep the drilling order
+    assert not any(b.isEnabled() for b in page.move_buttons)
+    click_heading(table, "Working days")
+    assert column(model, "BH ID") == ["BH-4", "BH-2", "BH-6", "BH-1", "BH-3", "BH-5"]
+    # sorting never changes the drilling order (the schedule)
+    assert [b.bh_id for b in win.ws.project("GEO-26-101").boreholes] == [f"BH-{i}" for i in range(1, 7)]
+    assert page.t_field.value.text() == "05-Dec-26"
+    click_heading(table, "Working days")  # third click: back to the data order
+    assert not model.is_sorted and column(model, "BH ID")[0] == "BH-1"
+    assert all(b.isEnabled() for b in page.move_buttons)
+
+
+def test_editing_a_sorted_table_edits_the_right_row_and_holds_the_order(win):
+    win.show()
+    win.open_project("GEO-26-101")
+    page = win.project_page
+    model, table = page.bh_model, page.bh_table
+    click_heading(table, "Soil (m)")
+    assert column(model, "BH ID") == ["BH-4", "BH-2", "BH-6", "BH-1", "BH-3", "BH-5"]
+    assert set_cell(model, 0, "Soil (m)", 40.0)  # first row shown = BH-4
+    bhs = win.ws.project("GEO-26-101").boreholes
+    assert (bhs[3].bh_id, bhs[3].soil_depth_m) == ("BH-4", 40.0)
+    assert column(model, "BH ID")[0] == "BH-4"  # held in place while editing, as in Excel
+    click_heading(table, "Soil (m)")  # descending: sorted again
+    assert column(model, "BH ID")[0] == "BH-4" and column(model, "Soil (m)")[0] == "40.00"
+    table.selectRow(5)  # Remove selected removes the row shown there, not data row 5
+    shown_last = model.row_at(5).bh_id
+    assert shown_last != win.ws.project("GEO-26-101").boreholes[5].bh_id
+    page._remove_bh()
+    assert shown_last not in [b.bh_id for b in win.ws.project("GEO-26-101").boreholes]
+
+
+def test_sorted_dashboard_and_projects_rows_open_the_right_project(win):
+    win.show()
+    dash = win.dashboard
+    click_heading(dash.projects_table, "Lab complete (shared lab)")
+    click_heading(dash.projects_table, "Lab complete (shared lab)")  # latest first
+    assert column(dash.projects_model, "Project") == ["GEO-26-103", "GEO-26-102", "GEO-26-101"]
+    dash.projects_table.doubleClicked.emit(dash.projects_model.index(0, 0))
+    assert win.project_page.code == "GEO-26-103"
+    win.show_page(1)
+    pp = win.projects
+    click_heading(pp.table, "Code")
+    click_heading(pp.table, "Code")
+    pp.table.selectRow(0)
+    assert pp._selected().code == "GEO-26-103"
+    # status columns sort by severity, not alphabetically
+    click_heading(dash.writing_table, "Status")
+    click_heading(dash.writing_table, "Status")
+    assert column(dash.writing_model, "Status")[0] == "▲ TIGHT"
+
+
+def test_natural_sort_of_ids_and_blanks_last():
+    from geosched_app.ui.common import Col, RowsModel
+
+    m = RowsModel([Col("ID", lambda r: r[0]), Col("f", lambda r: r[1])])
+    m.set_rows([("BH-10", 1.2), ("BH-2", None), ("bh-1", 1.0)])
+    m.sort(0, Qt.AscendingOrder)
+    assert [r[0] for r in m.view_rows()] == ["bh-1", "BH-2", "BH-10"]
+    m.sort(1, Qt.DescendingOrder)
+    assert [r[0] for r in m.view_rows()] == ["BH-10", "bh-1", "BH-2"]  # blank last either way
+    m.sort(1, Qt.AscendingOrder)
+    assert [r[0] for r in m.view_rows()] == ["bh-1", "BH-10", "BH-2"]
+    m.sort(-1)
+    assert m.view_rows() == m.rows
+
+
+def open_editor(table):
+    """The cell editor the table has open (found directly: offscreen windows may not get focus)."""
+    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QLineEdit
+
+    editors = [w for kind in (QAbstractSpinBox, QLineEdit, QComboBox) for w in table.viewport().findChildren(kind)
+               if w.isVisible() and not isinstance(w.parent(), QAbstractSpinBox)]
+    return editors[0] if editors else None
+
+
+def type_and_enter(qapp, table, text: str, shift: bool = False) -> None:
+    from PySide6.QtTest import QTest
+
+    QTest.keyClicks(table, text[0])  # any key starts editing (and types it)
+    editor = open_editor(table)
+    assert editor is not None, "typing did not open an editor"
+    QTest.keyClicks(editor, text[1:])
+    QTest.keyClick(editor, Qt.Key_Return, Qt.ShiftModifier if shift else Qt.NoModifier)
+    qapp.processEvents()  # Qt commits Enter through a queued call
+
+
+def test_type_enter_type_enter_fills_a_column(win, qapp):
+    win.show()
+    win.open_project("GEO-26-101")
+    page = win.project_page
+    table = page.bh_table
+    col = headers(page.bh_model).index("Soil (m)")
+    table.setFocus()
+    table.setCurrentIndex(page.bh_model.index(0, col))
+    for value in ("31", "32", "33"):
+        type_and_enter(qapp, table, value)
+    soils = [b.soil_depth_m for b in win.ws.project("GEO-26-101").boreholes]
+    assert soils[:4] == [31, 32, 33, 20]  # typed over BH-1..3; BH-4 untouched
+    assert table.currentIndex().row() == 3 and table.currentIndex().column() == col
+    type_and_enter(qapp, table, "21", shift=True)  # Shift+Enter saves and goes back up
+    assert win.ws.project("GEO-26-101").boreholes[3].soil_depth_m == 21
+    assert table.currentIndex().row() == 2
+    # Enter without editing just moves down; Esc cancels an edit
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(table, Qt.Key_Return)
+    assert table.currentIndex().row() == 3
+    QTest.keyClicks(table, "9")
+    QTest.keyClick(open_editor(table), Qt.Key_Escape)
+    qapp.processEvents()
+    assert win.ws.project("GEO-26-101").boreholes[3].soil_depth_m == 21
+
+
+def test_enter_moves_down_the_sorted_view(win, qapp):
+    win.show()
+    win.open_project("GEO-26-101")
+    page = win.project_page
+    model, table = page.bh_model, page.bh_table
+    click_heading(table, "Soil (m)")  # BH-4 20, BH-2 24, BH-6 25, BH-1 30, BH-3 30, BH-5 30
+    col = headers(model).index("UD samples")
+    table.setFocus()
+    table.setCurrentIndex(model.index(0, col))
+    for value in ("5", "6"):
+        type_and_enter(qapp, table, value)
+    ud = {b.bh_id: b.n_ud for b in win.ws.project("GEO-26-101").boreholes}
+    assert (ud["BH-4"], ud["BH-2"]) == (5, 6)  # the rows shown, not the data rows 0 and 1
+    assert model.row_at(table.currentIndex().row()).bh_id == "BH-6"
+
+
+def test_report_writing_on_the_dashboard_and_project_page(win):
+    dash = win.dashboard
+    assert column(dash.writing_model, "Project") == ["GEO-26-101", "GEO-26-102", "GEO-26-103"]
+    assert column(dash.writing_model, "Report ready") == ["28-Dec-26", "12-Jan-27", "12-Feb-27"]
+    assert column(dash.writing_model, "Status") == ["✓ OK", "✓ OK", "▲ TIGHT"]
+    assert dash.t_w_peak.value.text() == "5.00" and dash.t_w_over.value.text() == "0"
+    assert dash.t_w_risk.value.text() == "1"
+    assert dash.writing.days and dash.writing.unit == "writer-days"
+    win.open_project("GEO-26-101")
+    page = win.project_page
+    assert page.t_ready.value.text() == "28-Dec-26"
+    labels = [r.label for r in page.gantt.rows]
+    assert labels.index("Report writing") == labels.index("Report deadline") - 1
+    win.show_page(1)
+    assert column(win.projects.model, "Report ready") == [
+        "28-Dec-26  ✓ OK", "12-Jan-27  ✓ OK", "12-Feb-27  ▲ TIGHT"]
+
+
+def test_report_writing_settings_drive_the_writing_queue(win):
+    win.show_page(3)
+    form = win.settings_page.writing_form
+    form.editors["report_days_per_borehole"].setValue(2.0)  # 3 + 2 x 6 = 15 writer-days for A
+    w = win.result.report("GEO-26-101")
+    assert w.writer_days == 15 and w.report_ready == D(9, "Jan", 2027) and w.status == "LATE"
+    form.editors["report_writers"].setValue(3)
+    assert win.result.report("GEO-26-101").report_ready == D(26, "Dec", 2026)
+    # the two Lab Master forms change their own fields only
+    win.settings_page.master_form.editors["busy_backlog"].setValue(7)
+    m = win.ws.settings.master
+    assert (m.busy_backlog, m.report_writers, m.report_days_per_borehole) == (7, 3, 2)
+    form.editors["report_overload_backlog"].setValue(4)
+    assert win.dashboard.t_w_over.value.text() != "" and win.result.master.writing_overload_days > 0

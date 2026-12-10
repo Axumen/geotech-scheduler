@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,7 +12,9 @@ from pydantic import BaseModel, ValidationError
 from PySide6.QtCore import QAbstractTableModel, QDate, QModelIndex, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDateEdit,
     QDoubleSpinBox,
@@ -40,6 +43,7 @@ BORDER = "#dddddd"
 FIELD = "#257de0"  # categorical slot 1: field / drilling
 FIELD_LIGHT = "#9dc8f7"  # same hue, lighter step: mobilization, contingency, demobilization
 LAB = "#f47230"  # categorical slot 2: lab
+WRITING = "#00b894"  # categorical slot 3: report writing
 INPUT_BG = "#fffbe6"  # inputs: blue text on light yellow, as in the workbooks
 INPUT_INK = "#1d4ed8"
 
@@ -118,34 +122,136 @@ class Col:
     maximum: float = 1_000_000.0
     fmt: Callable[[Any], str] | None = None
     width: int | None = None  # fixed width in px (default: fit the contents)
+    sort_key: Callable[[Any], Any] | None = None  # value -> sort key (default: the value itself)
 
     @property
     def editable(self) -> bool:
         return self.set is not None
 
 
-class RowsModel(QAbstractTableModel):
-    """Table over a list of row objects, with per-column getters/setters."""
+_STATUS_RANK = {"Done": 0, "OK": 1, "Busy": 2, "TIGHT": 2, "LATE": 3, "OVERLOADED": 3, "Error": 4}
 
-    edited = Signal(int)
+
+def status_rank(status: str | None) -> int | None:
+    """Sort statuses by severity (worst last; descending puts the worst first). Blank sorts last."""
+    return _STATUS_RANK.get(status or "")
+
+
+def _natural(text: str) -> tuple:
+    """'BH-2' before 'BH-10': compare runs of digits as numbers, the rest case-insensitively."""
+    parts = re.split(r"(\d+)", text.casefold())
+    return tuple((0, int(x), "") if x.isdigit() else (1, 0, x) for x in parts if x)
+
+
+def sort_value(v: Any) -> tuple:
+    """Sort key for a cell value: numbers, then dates, then text; blanks are handled by the caller."""
+    if isinstance(v, bool):
+        return (0, int(v))
+    if isinstance(v, (int, float)):
+        return (0, v)
+    if isinstance(v, dt.date):
+        return (1, v.toordinal())
+    return (2, _natural(str(v)))
+
+
+class RowsModel(QAbstractTableModel):
+    """Table over a list of row objects, with per-column getters/setters.
+
+    ``rows`` keep their data order (e.g. the drilling order of boreholes). Clicking a column heading
+    sorts only the view (``sort``): view row ``i`` shows ``rows[source_row(i)]``. After the user edits a
+    cell the sorted order is held, as in Excel, so the row being edited stays where it is; the next
+    heading click, or a change in the number of rows, sorts again. Read-only tables re-sort on every
+    refresh.
+    """
+
+    edited = Signal(int)  # data (source) row
     error = Signal(str)
+    sorted_changed = Signal(bool)  # a column sort is on (True) or the data order is shown (False)
 
     def __init__(self, cols: list[Col], parent=None) -> None:
         super().__init__(parent)
         self.cols = cols
-        self.rows: list[Any] = []
+        self.rows: list[Any] = []  # data order
+        self._order: list[int] = []  # view row -> data row
+        self.sort_column = -1
+        self.sort_order = Qt.AscendingOrder
+        self._hold = False
+
+    # --- view <-> data rows ---------------------------------------------------------
+    @property
+    def is_sorted(self) -> bool:
+        return self.sort_column >= 0
+
+    def source_row(self, view_row: int) -> int:
+        return self._order[view_row]
+
+    def view_row(self, source_row: int) -> int:
+        return self._order.index(source_row)
+
+    def row_at(self, view_row: int) -> Any:
+        return self.rows[self._order[view_row]]
+
+    def view_rows(self) -> list[Any]:
+        """Rows in the order shown."""
+        return [self.rows[i] for i in self._order]
+
+    def release(self) -> None:
+        """Forget a held order (e.g. when the table starts showing another project)."""
+        self._hold = False
+
+    def _sorted_order(self, rows: list[Any]) -> list[int]:
+        order = list(range(len(rows)))
+        if not self.is_sorted or self.sort_column >= len(self.cols):
+            return order
+        col = self.cols[self.sort_column]
+        keyed, blanks = [], []
+        for i in order:
+            v = col.get(rows[i])
+            k = col.sort_key(v) if col.sort_key else v
+            (blanks if k is None or k == "" else keyed).append((sort_value(k), i))
+        # Stable in both directions (reverse=True keeps equal values in data order); blanks always last.
+        keyed.sort(key=lambda t: t[0], reverse=self.sort_order == Qt.DescendingOrder)
+        return [i for _k, i in keyed] + [i for _k, i in blanks]
+
+    def _relayout(self, rows: list[Any], order: list[int]) -> None:
+        """Same number of rows, possibly a new order: keep the selection on the same data rows."""
+        self.layoutAboutToBeChanged.emit()
+        old_order = self._order
+        old = self.persistentIndexList()
+        self.rows, self._order = rows, order
+        where = {src: i for i, src in enumerate(order)}
+        new = []
+        for idx in old:
+            r = where.get(old_order[idx.row()]) if 0 <= idx.row() < len(old_order) else None
+            new.append(self.index(r, idx.column()) if r is not None else QModelIndex())
+        self.changePersistentIndexList(old, new)
+        self.layoutChanged.emit()
+        if rows:
+            self.dataChanged.emit(self.index(0, 0), self.index(len(rows) - 1, len(self.cols) - 1))
 
     def set_rows(self, rows: Sequence[Any]) -> None:
         rows = list(rows)
-        if len(rows) == len(self.rows):
+        if len(rows) != len(self.rows):
+            self._hold = False
+            self.beginResetModel()
+            self.rows, self._order = rows, self._sorted_order(rows)
+            self.endResetModel()
+            return
+        if self._hold:  # keep the order the user is editing in
             self.rows = rows
             if rows:
                 self.dataChanged.emit(self.index(0, 0), self.index(len(rows) - 1, len(self.cols) - 1))
-        else:
-            self.beginResetModel()
-            self.rows = rows
-            self.endResetModel()
+            return
+        self._relayout(rows, self._sorted_order(rows))
 
+    def sort(self, column: int, order=Qt.AscendingOrder) -> None:
+        """Heading click: sort the view by ``column``; -1 shows the data order again."""
+        self.sort_column, self.sort_order = column, order
+        self._hold = False
+        self._relayout(self.rows, self._sorted_order(self.rows))
+        self.sorted_changed.emit(self.is_sorted)
+
+    # --- Qt model -------------------------------------------------------------------
     def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802
         return 0 if parent.isValid() else len(self.rows)
 
@@ -156,8 +262,9 @@ class RowsModel(QAbstractTableModel):
         if orientation == Qt.Horizontal and 0 <= section < len(self.cols):
             if role == Qt.DisplayRole:
                 return self.cols[section].header
-            if role == Qt.ToolTipRole and self.cols[section].tip:
-                return self.cols[section].tip
+            if role == Qt.ToolTipRole:
+                tip = self.cols[section].tip
+                return f"{tip}<br><i>Click to sort</i>" if tip else "Click to sort"
         return None
 
     def _display(self, col: Col, v: Any) -> str:
@@ -174,7 +281,7 @@ class RowsModel(QAbstractTableModel):
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid():
             return None
-        col, row = self.cols[index.column()], self.rows[index.row()]
+        col, row = self.cols[index.column()], self.row_at(index.row())
         if role == Qt.DisplayRole:
             return self._display(col, col.get(row))
         if role == Qt.EditRole:
@@ -192,7 +299,7 @@ class RowsModel(QAbstractTableModel):
         if role == Qt.ForegroundRole and col.editable:
             return QColor(INPUT_INK)
         if role == Qt.ToolTipRole and col.editable:
-            return col.tip or "Double-click to edit"
+            return col.tip or "Type to edit; Enter saves and moves down"
         return None
 
     def flags(self, index):
@@ -204,7 +311,7 @@ class RowsModel(QAbstractTableModel):
     def setData(self, index, value, role=Qt.EditRole):  # noqa: N802
         if role != Qt.EditRole or not index.isValid():
             return False
-        col, r = self.cols[index.column()], index.row()
+        col, v, r = self.cols[index.column()], index.row(), self.source_row(index.row())
         if col.set is None:
             return False
         try:
@@ -213,7 +320,8 @@ class RowsModel(QAbstractTableModel):
             self.error.emit(error_text(exc))
             return False
         self.rows[r] = new_row
-        self.dataChanged.emit(self.index(r, 0), self.index(r, len(self.cols) - 1))
+        self._hold = self.is_sorted
+        self.dataChanged.emit(self.index(v, 0), self.index(v, len(self.cols) - 1))
         self.edited.emit(r)
         return True
 
@@ -259,6 +367,8 @@ class ColDelegate(QStyledItemDelegate):
             editor.setText(fmt_date(v))
         else:
             editor.setText("" if v is None else str(v))
+        if hasattr(editor, "selectAll"):  # typing replaces the old value, as in Excel
+            editor.selectAll()
 
     def setModelData(self, editor, model, index):  # noqa: N802
         col = self._col(index)
@@ -274,8 +384,42 @@ class ColDelegate(QStyledItemDelegate):
         model.setData(index, value, Qt.EditRole)
 
 
-def make_table(model: RowsModel, stretch_last: bool = False) -> QTableView:
-    view = QTableView()
+class DataTable(QTableView):
+    """Table with spreadsheet-style entry: select a cell and type; Enter saves the value and moves to
+    the next row in the same column (Shift+Enter: the row above). Enter on a cell that is not being
+    edited also moves down."""
+
+    def _step(self, rows: int) -> None:
+        cur = self.currentIndex()
+        if not cur.isValid():
+            return
+        r = cur.row() + rows
+        if 0 <= r < self.model().rowCount():
+            nxt = self.model().index(r, cur.column())
+            self.setCurrentIndex(nxt)
+            self.scrollTo(nxt)
+
+    @staticmethod
+    def _shift() -> bool:
+        return bool(QApplication.keyboardModifiers() & Qt.ShiftModifier)
+
+    def closeEditor(self, editor, hint) -> None:  # noqa: N802
+        if hint == QAbstractItemDelegate.SubmitModelCache:  # Enter/Return in the editor
+            super().closeEditor(editor, QAbstractItemDelegate.NoHint)
+            self._step(-1 if self._shift() else 1)
+        else:
+            super().closeEditor(editor, hint)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.state() != QAbstractItemView.EditingState:
+            self._step(-1 if event.modifiers() & Qt.ShiftModifier else 1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+def make_table(model: RowsModel, stretch_last: bool = False) -> DataTable:
+    view = DataTable()
     view.setModel(model)
     view.setItemDelegate(ColDelegate(view))
     view.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -293,6 +437,10 @@ def make_table(model: RowsModel, stretch_last: bool = False) -> QTableView:
         if col.width:
             header.setSectionResizeMode(i, QHeaderView.Interactive)
             header.resizeSection(i, col.width)
+    # Click a heading: ascending, again: descending, a third time: back to the data order.
+    header.setSortIndicatorClearable(True)
+    header.setSortIndicator(-1, Qt.AscendingOrder)  # before enabling, or Qt sorts by column 0 at once
+    view.setSortingEnabled(True)
     view.setWordWrap(False)
     view.setShowGrid(True)
     return view
@@ -464,6 +612,17 @@ MASTER_SPECS = LAB_RATE_SPECS + [
     FieldSpec("busy_backlog", "Busy when backlog reaches", hi=1000, suffix="lab-days"),
     FieldSpec("overload_backlog", "Overloaded when backlog reaches", hi=1000, suffix="lab-days"),
     FieldSpec("tight_margin_days", "TIGHT when report margin is under", "int", hi=365, suffix="calendar days"),
+]
+
+WRITING_SPECS = [
+    FieldSpec("report_writers", "Report writers", lo=0.1, hi=100, decimals=1, suffix="writers",
+              tip="Writer-days of report writing done per office working day"),
+    FieldSpec("report_base_days", "Writer-days per report (fixed)", hi=365, suffix="writer-days"),
+    FieldSpec("report_days_per_borehole", "Writer-days per borehole", hi=100, suffix="writer-days"),
+    FieldSpec("report_busy_backlog", "Writing Busy when backlog reaches", hi=1000, suffix="writer-days"),
+    FieldSpec("report_overload_backlog", "Writing overloaded when backlog reaches", hi=1000, suffix="writer-days"),
+    FieldSpec("report_tight_days", "TIGHT when report is ready fewer than", "int", hi=365,
+              suffix="days before deadline"),
 ]
 
 

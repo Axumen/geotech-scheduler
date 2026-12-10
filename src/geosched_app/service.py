@@ -36,6 +36,10 @@ class WorkspaceResult:
         """Shared-lab figures for an included (not Done) project, if it could be calculated."""
         return next((p for p in self.master.projects if p.code == code), None)
 
+    def report(self, code: str):
+        """Report-writing figures (``geosched.WritingRow``) for an included project, if any."""
+        return next((w for w in self.master.writing if w.code == code), None)
+
     def milestones(self, code: str) -> list[MilestoneRow]:
         return [m for m in self.master.milestones if m.code == code]
 

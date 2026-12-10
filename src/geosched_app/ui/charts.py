@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from geosched.lab import BacklogDay
 
-from .common import AXIS, BORDER, GRID, INK, INK2, LAB, STATUS_INK, SURFACE, fmt_date
+from .common import AXIS, BORDER, GRID, INK, INK2, LAB, STATUS_INK, SURFACE, WRITING, fmt_date
 
 ONE_DAY = dt.timedelta(days=1)
 
@@ -55,10 +55,18 @@ class _Chart(QWidget):
 
 # --- backlog ----------------------------------------------------------------------------
 class BacklogChart(_Chart):
-    """End-of-day lab backlog (lab-days of bench work waiting), one bar per calendar day."""
+    """End-of-day backlog, one bar per calendar day.
 
-    def __init__(self, parent=None) -> None:
+    The lab backlog is lab-days of bench work waiting; the report-writing backlog (``writing()``)
+    is writer-days of reports waiting to be written.
+    """
+
+    def __init__(self, parent=None, *, unit: str = "lab-days", color: str = LAB,
+                 empty: str = "No samples in the lab queue", arrived: str = "Delivered", worked: str = "worked",
+                 closed: str = "Lab closed (rest day or holiday)") -> None:
         super().__init__(parent)
+        self.unit, self.color, self.empty = unit, color, empty
+        self.arrived, self.worked, self.closed = arrived, worked, closed
         self.days: list[BacklogDay] = []
         self.busy = 5.0
         self.overload = 10.0
@@ -86,7 +94,7 @@ class BacklogChart(_Chart):
         fm = QFontMetrics(self.small)
         if not self.days:
             p.setPen(QColor(INK2))
-            p.drawText(self.rect(), Qt.AlignCenter, "No samples in the lab queue")
+            p.drawText(self.rect(), Qt.AlignCenter, self.empty)
             return
         top_val = max(max(d.backlog for d in self.days), self.overload) * 1.12
         step = nice_step(top_val)
@@ -118,7 +126,7 @@ class BacklogChart(_Chart):
                 continue
             x = plot.left() + i * slot + gap / 2
             rect = QRectF(x, y_of(d.backlog), max(1.0, slot - gap), plot.bottom() - y_of(d.backlog))
-            color = QColor(LAB)
+            color = QColor(self.color)
             if self.hover is not None and i != self.hover:
                 color.setAlpha(150)
             p.setPen(Qt.NoPen)
@@ -159,7 +167,7 @@ class BacklogChart(_Chart):
             p.drawText(QRectF(x - 40, plot.bottom() + 6, 80, 16), Qt.AlignCenter,
                        self.days[i].day.strftime("%d-%b"))
         p.setPen(QColor(INK2))
-        p.drawText(QRectF(8, 8, 200, 14), Qt.AlignLeft, "lab-days")
+        p.drawText(QRectF(8, 8, 200, 14), Qt.AlignLeft, self.unit)
 
     def _index_at(self, x: float) -> int | None:
         plot = self._plot()
@@ -179,15 +187,22 @@ class BacklogChart(_Chart):
         status = ("Overloaded" if d.backlog >= self.overload - 1e-6 else
                   "Busy" if d.backlog >= self.busy - 1e-6 else "")
         lines = [f"<b>{d.day:%a} {fmt_date(d.day)}</b>",
-                 f"Backlog at end of day: <b>{d.backlog:.2f}</b> lab-days {('— ' + status) if status else ''}",
-                 f"Delivered {d.delivered:.2f} · worked {d.done:.2f}"]
+                 f"Backlog at end of day: <b>{d.backlog:.2f}</b> {self.unit} {('— ' + status) if status else ''}",
+                 f"{self.arrived} {d.delivered:.2f} · {self.worked} {d.done:.2f}"]
         if not d.is_lab_day:
-            lines.append("Lab closed (rest day or holiday)")
+            lines.append(self.closed)
         QToolTip.showText(event.globalPosition().toPoint(), "<br>".join(lines), self)
 
     def leaveEvent(self, _event) -> None:  # noqa: N802
         self.hover = None
         self.update()
+
+
+def writing_chart(parent=None) -> BacklogChart:
+    """Report-writing backlog: writer-days of reports waiting to be written."""
+    return BacklogChart(parent, unit="writer-days", color=WRITING, empty="No reports waiting to be written",
+                        arrived="Reports ready to write", worked="written",
+                        closed="Office closed (rest day or holiday)")
 
 
 # --- Gantt ------------------------------------------------------------------------------

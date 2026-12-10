@@ -19,6 +19,7 @@ from .models import (
     ReportSettings,
     TrackerEntry,
 )
+from .writing import ReportJob, WritingRow, run_writing_queue, writer_days
 
 __all__ = [
     "DEFAULT_EXCEPTIONS",
@@ -34,10 +35,14 @@ __all__ = [
     "ProjectInput",
     "ProjectLabSettings",
     "ProjectLoad",
+    "ReportJob",
     "ReportSettings",
     "TrackerEntry",
     "WorkCalendar",
+    "WritingRow",
     "estimate_project",
     "group_calendar",
     "run_lab_master",
+    "run_writing_queue",
+    "writer_days",
 ]

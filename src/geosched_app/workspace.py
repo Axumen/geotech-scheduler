@@ -38,7 +38,7 @@ from geosched.models import (
 
 from . import __version__
 
-SCHEMA_VERSION = 2  # data file format; history in MIGRATIONS below
+SCHEMA_VERSION = 3  # data file format; history in MIGRATIONS below
 BACKUP_DIR = "backups"
 KEEP_BACKUPS = 30  # newest automatic backups kept; labelled ones (e.g. before an upgrade) are never pruned
 Status = Literal["In progress", "Done"]
@@ -217,7 +217,27 @@ def _migrate_1_to_2(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_1_to_2}
+#: Report-writing settings added in format 3, with the values they had when they were added.
+#: Hard-coded on purpose: a later change of the defaults must not change upgraded old files.
+_REPORT_WRITING_V3 = {
+    "report_writers": 1.0,
+    "report_base_days": 3.0,
+    "report_days_per_borehole": 0.5,
+    "report_busy_backlog": 5.0,
+    "report_overload_backlog": 10.0,
+    "report_tight_days": 2,
+}
+
+
+def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:
+    """Format 3 (GeoSched 0.4.0) adds the Lab Master's report-writing settings (spec section 8)."""
+    master = data.setdefault("settings", {}).setdefault("master", {})
+    for key, value in _REPORT_WRITING_V3.items():
+        master.setdefault(key, value)
+    return data
+
+
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_1_to_2, 2: _migrate_2_to_3}
 assert sorted(MIGRATIONS) == list(range(1, SCHEMA_VERSION)), "one migration per older format"
 
 

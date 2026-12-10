@@ -29,6 +29,7 @@ from .common import (
     LAB,
     QT_DATE_FMT,
     STATUS_TINT,
+    WRITING,
     Col,
     KpiTile,
     RowsModel,
@@ -108,9 +109,10 @@ class ProjectPage(QWidget):
         self.t_field = KpiTile("Field work complete")
         self.t_alone = KpiTile("Lab complete (lab alone)")
         self.t_shared = KpiTile("Lab complete (shared lab)")
+        self.t_ready = KpiTile("Report ready")
         self.t_report = KpiTile("Report deadline")
         self.t_margin = KpiTile("Margin")
-        for t in (self.t_field, self.t_alone, self.t_shared, self.t_report, self.t_margin):
+        for t in (self.t_field, self.t_alone, self.t_shared, self.t_ready, self.t_report, self.t_margin):
             tiles.addWidget(t)
         lay.addLayout(tiles)
 
@@ -138,6 +140,9 @@ class ProjectPage(QWidget):
         return self.app.ws.project(self.code)
 
     def open(self, code: str) -> None:
+        if code != self.code:  # a sorted view keeps its sort, but not an order held for another project
+            for model in (self.bh_model, self.ex_model, self.ms_model):
+                model.release()
         self.code = code
         self.tabs.setCurrentIndex(0)
         self.refresh()
@@ -177,11 +182,15 @@ class ProjectPage(QWidget):
         self.bh_table = make_table(self.bh_model, stretch_last=True)
         lay.addWidget(self.bh_table)
         row = QHBoxLayout()
+        self.move_buttons = []
         for text, fn in (("Add borehole", self._add_bh), ("Remove selected", self._remove_bh),
                          ("Move up", lambda: self._move_bh(-1)), ("Move down", lambda: self._move_bh(1))):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
+            if text.startswith("Move"):
+                self.move_buttons.append(b)
+        self.bh_model.sorted_changed.connect(self._bh_sorted)
         row.addStretch(1)
         self.bh_totals = QLabel()
         row.addWidget(self.bh_totals)
@@ -315,6 +324,14 @@ class ProjectPage(QWidget):
         else:
             self.t_shared.set("–", "not in the lab queue" if rec.status == "Done" else "")
             self.t_margin.set("–")
+        wr = self.app.result.report(rec.code)
+        if wr:
+            self.t_ready.set(fmt_date(wr.report_ready), f"{wr.writer_days:g} writer-days · {status_text(wr.status)}",
+                             wr.status)
+            self.t_ready.setToolTip(f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)}, "
+                                    f"{wr.margin_days} days before the deadline")
+        else:
+            self.t_ready.set("–", "not in the lab queue" if rec.status == "Done" else "")
 
         # borehole table
         self.calc = {}
@@ -372,11 +389,20 @@ class ProjectPage(QWidget):
                                                   f"Weather/standby contingency<br>{f.contingency_days:.2f} working days")]))
         rows.append(GRow("Demobilization", [GBar(f.demobilization_start, f.field_complete, FIELD_LIGHT,
                                                  f"Demobilization<br>{f.demobilization_days:.2f} working days")]))
+        wr = self.app.result.report(self.code)
+        if wr:
+            rows.append(GRow("Report writing", [GBar(
+                wr.writing_start, wr.report_ready, WRITING,
+                f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)}<br>"
+                f"{wr.writer_days:g} writer-days, from the office day after the shared lab completes "
+                f"(or when the writers are free)<br>ready {wr.margin_days} days before the deadline — "
+                f"{status_text(wr.status)}")]))
         rows.append(GRow("Report deadline", markers=[GMarker(est.report_deadline, INK,
                                                              f"Report deadline {fmt_date(est.report_deadline)}")],
                          bold=True))
         legend = [LegendItem(FIELD, "Drilling"), LegendItem(FIELD_LIGHT, "Other field work"),
-                  LegendItem(LAB, "Lab testing"), LegendItem(INK, "Samples delivered", "triangle"),
+                  LegendItem(LAB, "Lab testing"), LegendItem(WRITING, "Report writing"),
+                  LegendItem(INK, "Samples delivered", "triangle"),
                   LegendItem(INK, "Report deadline", "diamond")]
         self.gantt.set_rows(rows, legend, today)
 
@@ -391,6 +417,8 @@ class ProjectPage(QWidget):
             ("Samples to lab", est.first_delivered, max(b.delivered for b in est.boreholes), None),
             ("Lab testing (lab alone)", min(b.lab.lab_start for b in est.boreholes), est.lab_complete, None),
             ("Lab testing (shared lab)", None, shared_end, None),
+            (f"Report writing ({wr.writer_days:g} writer-days)" if wr else "Report writing",
+             wr.writing_start if wr else None, wr.report_ready if wr else None, None),
             ("Report deadline", None, est.report_deadline, None),
         ])
         fit_height(self.phase_table)
@@ -439,8 +467,9 @@ class ProjectPage(QWidget):
         self.app.changed()
 
     def _selected_row(self, table) -> int | None:
+        """Data row of the selected row (the view may be sorted)."""
         idx = table.currentIndex()
-        return idx.row() if idx.isValid() else None
+        return table.model().source_row(idx.row()) if idx.isValid() else None
 
     def _add_bh(self) -> None:
         bhs = self.rec.boreholes
@@ -453,7 +482,7 @@ class ProjectPage(QWidget):
                             soil_depth_m=last.soil_depth_m if last else 30.0)
         self.rec.boreholes = bhs + [new]
         self.app.changed()
-        self.bh_table.selectRow(len(self.rec.boreholes) - 1)
+        self.bh_table.selectRow(self.bh_model.view_row(len(self.rec.boreholes) - 1))
 
     def _remove_bh(self) -> None:
         i = self._selected_row(self.bh_table)
@@ -466,6 +495,8 @@ class ProjectPage(QWidget):
         self.app.changed()
 
     def _move_bh(self, step: int) -> None:
+        if self.bh_model.is_sorted:  # the buttons are disabled then; moving a sorted view means nothing
+            return
         i = self._selected_row(self.bh_table)
         bhs = list(self.rec.boreholes)
         if i is None or not 0 <= i + step < len(bhs):
@@ -473,7 +504,13 @@ class ProjectPage(QWidget):
         bhs[i], bhs[i + step] = bhs[i + step], bhs[i]
         self.rec.boreholes = bhs
         self.app.changed()
-        self.bh_table.selectRow(i + step)
+        self.bh_table.selectRow(self.bh_model.view_row(i + step))
+
+    def _bh_sorted(self, on: bool) -> None:
+        for b in self.move_buttons:
+            b.setEnabled(not on)
+            b.setToolTip("The table is sorted by a column: click that heading until the arrow goes to move "
+                         "boreholes in the drilling order" if on else "Change the drilling order on this rig")
 
     def _exceptions_edited(self) -> None:
         try:

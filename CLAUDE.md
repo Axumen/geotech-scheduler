@@ -137,6 +137,26 @@ workload (lab-days) = nSPT * pct_SPT_tested / out_SPT + nUD / out_UD + n_rock / 
   mobilization start, drilling start (first hole), drilling complete (last hole),
   field work complete, first samples delivered, lab complete (shared / alone), report deadline vs submitted.
 
+### 8. Report writing (user request 10-Dec-26; not in the workbooks)
+- Overload check for the report-writing period: from the last batch's shared-lab results to the report
+  deadline (user choice 10-Dec-26: writing starts when the last batch's lab results are ready).
+- Workload per report (user choice: "fixed amount of days + f(number of boreholes)"):
+  `writer_days = report_base_days + report_days_per_borehole * n_boreholes` (linear; placeholders 3.0 and
+  0.5; `n_boreholes` = the project's included LabExport rows). One writer to start with (`report_writers`).
+- Writing uses the Lab Master's Lab/Office calendar (office = lab). Available index
+  `a = office_days_through(lab_complete_shared)`, i.e. the earliest writing day is the office working day
+  after the shared lab completes.
+- Queue: first come, first served by `a`; ties keep project order (Data/paste order).
+  `start = MAX(a, previous finish)`; `finish = start + writer_days / report_writers`;
+  writing start = `OfficeDate(INT(start)+1)`; report ready = `OfficeDate(MAX(ROUNDUP(finish), INT(start)+1))`.
+- `margin = report_deadline - report_ready` (calendar days); `LATE` if < 0, `TIGHT` if < `report_tight_days`
+  (default 2), else `OK`.
+- Writing backlog (writer-days): `E_d = writer_days` on each report's first possible writing day
+  (`OfficeDate(a+1)`), `cap_d = report_writers` on office days else 0, `B_d = MAX(0, B_{d-1} + E_d - cap_d)`;
+  Busy ≥ 5, OVERLOADED ≥ 10 writer-days (`report_busy_backlog`, `report_overload_backlog`).
+- Engine choices not yet confirmed by the user: the start rule (next office day, not the same day), FIFO
+  by lab completion with project-order ties, the 2-day TIGHT threshold, and the placeholder writer-days.
+
 ### LabExport columns (A–N)
 Project code (falls back to project name if blank or `[Job No.]`), Project name, Field work complete,
 Report deadline, Lab complete (lab alone), BH ID, Samples delivered, SPT samples to test, UD samples,
@@ -161,6 +181,7 @@ Rock core specimens, Mobilization start, Drilling start, Drilling complete (last
 | Test cycle time | 3 lab working days (10–14 if consolidation tests) |
 | Report period | 30 calendar days after demobilization |
 | Backlog warning / overload | 5 / 10 lab-days; TIGHT margin 7 days |
+| Report writing | 1 writer; 3 writer-days per report + 0.5 per borehole; Busy / overload 5 / 10 writer-days; TIGHT if ready < 2 days before the deadline |
 | Exceptions (Off for all groups) | 30 Nov, 8 Dec, 25 Dec, 30 Dec 2026; 1 Jan, 25–26 Mar, 9 Apr, 1 May 2027 |
 
 Production and lab rates are starting values, not site data. PH holidays must be re-checked against
@@ -178,6 +199,8 @@ each year's proclamation; special non-working days are added by hand.
 - Lab completion is driven by delivery dates: samples per borehole, FIFO queue across projects.
 - Done switch instead of deleting rows; everything keyed by **project code**, never row position.
 - Keep the drilling estimate and the Lab Master separate (for now).
+- Report writing has its own overload check (section 8): writing starts when the last batch's shared-lab
+  results are ready; writer-days = fixed + per borehole; 1 writer (user answers 10-Dec-26).
 - No cost estimation.
 
 ## Golden test cases (current defaults)
@@ -214,6 +237,9 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
 - A shared 19 Dec (+2 vs alone), B shared 5 Jan 2027 (alone 22 Dec, +14), C 5 Feb 2027 (+0); all OK.
 - Peak backlog 14.45 lab-days on 7 Dec 2026; 14 days ≥ overload; workload 43.45; busiest week 256% (w/c 30 Nov).
 - Lab Master with **only** A must reproduce A's drilling-sheet lab dates exactly (all 6 batches).
+- Report writing (section 8 defaults): A alone: writing 18 Dec → ready Thu 24 Dec 2026. A+B+C: A writing
+  Mon 21 Dec → ready Mon 28 Dec (margin 11, OK); B 6 Jan → Tue 12 Jan 2027 (5.5 writer-days, margin 4, OK);
+  C 6 Feb → Fri 12 Feb 2027 (margin 1, TIGHT); peak writing backlog 5.0 on 21 Dec, 0 days at overload.
 
 ## Planned program
 
@@ -242,11 +268,11 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
 
 ## Engine status (phase 1)
 
-`src/geosched/` implements sections 1–7 and passes every golden value above (`python -m pytest`;
+`src/geosched/` implements sections 1–8 and passes every golden value above (`python -m pytest`;
 `PYTHONPATH=src python -m geosched` prints Examples A/B/C and the A+B+C Lab Master).
 Module map: `rounding` (ROUND(x,6), Excel half-up ROUND), `calendars` (WorkCalendar: Date(k),
 days_through/before), `models` (pydantic inputs + default holidays), `drilling`, `delivery`,
-`lab` (workload, FIFO queue, daily backlog, weekly load), `report`, `status`,
+`lab` (workload, FIFO queue, daily backlog, weekly load), `report`, `status`, `writing` (section 8),
 `estimate` (one project = drilling sheet, `lab_export()` = LabExport A–N), `master` (Lab Master),
 `examples` (golden projects A/B/C).
 
@@ -274,7 +300,8 @@ Engine choices not yet confirmed by the user:
   app asks (find it / start a new empty file / quit) instead of starting empty.
 - **Data file compatibility — do not break:**
   - The file carries `schema_version` (format number) and `saved_by` (e.g. `GeoSched 0.3.0`).
-    Format 1 = v0.2.0, format 2 = v0.3.0 (added `saved_by`).
+    Format 1 = v0.2.0, format 2 = v0.3.0 (added `saved_by`), format 3 = v0.4.0 (Lab Master report-writing
+    settings; `report_days_per_borehole` is 0.75 in its sample file).
   - Any change to what is stored (new/renamed/removed field, changed meaning) bumps
     `SCHEMA_VERSION` in `workspace.py`, adds a migration `MIGRATIONS[n]` (raw JSON format n → n+1)
     and adds a sample file `tests/data/geosched-data-format<N>.json` written by that version.
@@ -295,6 +322,12 @@ Engine choices not yet confirmed by the user:
   - Project codes are unique and required; a project that can't be calculated is shown with an error
     and left out of the lab queue.
   - Actual milestone dates are recorded for variance only; they don't drive forecasts yet.
+  - Tables (`RowsModel` / `DataTable` in `ui/common.py`): a heading click sorts the **view only**
+    (ascending → descending → data order); `rows` stay in data order and callers map view rows with
+    `row_at` / `source_row` / `view_row`. After an edit the sorted order is held (as in Excel) until the
+    next heading click or a change in the number of rows. Move up/down is disabled while sorted. Typing in
+    a selected cell replaces its value; Enter saves and moves down the same column, Shift+Enter up
+    (user request 10-Dec-26).
 - `GeoSched.exe --selftest --log FILE` checks golden values and builds the window; exit code 0/1.
   It saves only to a temporary file and does not change the remembered data file.
 - **Building the exe**: must happen on Windows. `.github/workflows/windows-exe.yml` runs the tests,
@@ -304,6 +337,7 @@ Engine choices not yet confirmed by the user:
   (HTTP 403), so the user creates the release on GitHub (new tag, target branch) and CI attaches the exe.
   Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
 - Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
+- `__version__` on `desktop-app` is `0.4.0.dev0` (so files it writes say so); set `0.4.0` at release.
 - Branches: `main` = the last release (v0.3.0 published 09-Dec-26). Work for the next version goes on
   `desktop-app`, pushed with `[skip ci]` in the commit message: the user asked (09-Dec-26) not to build
   the exe until they say so. Bump the version and merge into `main` only when the next release is wanted.
@@ -319,6 +353,11 @@ Engine choices not yet confirmed by the user:
   Tests require a note for every setting and check the guide's worked examples against the engine.
   The workbooks' own notes were not available; the wording comes from this file's rules. If the user
   supplies the workbooks, align the wording with their notes.
+- Next version (user request 10-Dec-26): sortable tables, spreadsheet-style entry (type, Enter, next row),
+  and the report-writing overload (spec section 8): dashboard "Report writing" section (tiles, writer-days
+  backlog chart in palette slot 3 aqua `#00b894`, queue table), writing bars on both Gantts, Report ready on
+  the Projects page and project page, Settings ▸ Report writing, Excel sheets "Report writing" and
+  "Writing backlog", data format 3.
 
 ## Excel implementation notes (if editing the workbooks)
 

@@ -20,7 +20,8 @@ STATUS_FILL = {
 }
 
 
-def _sheet(wb: Workbook, title: str, headers: list[str], rows: list[list], status_col: int | None = None):
+def _sheet(wb: Workbook, title: str, headers: list[str], rows: list[list],
+           status_col: int | tuple[int, ...] | None = None):
     ws = wb.create_sheet(title)
     ws.append(headers)
     for cell in ws[1]:
@@ -35,8 +36,8 @@ def _sheet(wb: Workbook, title: str, headers: list[str], rows: list[list], statu
                 cell.number_format = DATE_FORMAT
             elif isinstance(cell.value, float):
                 cell.number_format = "0.00"
-        if status_col is not None:
-            cell = r[status_col]
+        for col in (status_col,) if isinstance(status_col, int) else status_col or ():
+            cell = r[col]
             if cell.value in STATUS_FILL:
                 cell.fill = PatternFill("solid", fgColor=STATUS_FILL[cell.value])
     for i, header in enumerate(headers, start=1):
@@ -55,7 +56,8 @@ def export_workbook(result: WorkspaceResult, path: str | Path) -> None:
 
     _sheet(wb, "Projects", [
         "Project code", "Project name", "Status", "Field work complete", "Lab complete (lab alone)",
-        "Lab complete (shared lab)", "Delay (days)", "Report deadline", "Margin (days)", "Deadline status", "Note",
+        "Lab complete (shared lab)", "Delay (days)", "Report deadline", "Margin (days)", "Deadline status",
+        "Report ready", "Writing status", "Note",
     ], [
         [pr.code, pr.record.name, pr.record.status,
          pr.estimate.field.field_complete if pr.estimate else None,
@@ -65,10 +67,12 @@ def export_workbook(result: WorkspaceResult, path: str | Path) -> None:
          pr.estimate.report_deadline if pr.estimate else None,
          load.margin_days if load else None,
          load.status if load else None,
+         rep.report_ready if rep else None,
+         rep.status if rep else None,
          pr.error or ""]
         for pr in result.projects
-        for load in [result.load(pr.code)]
-    ], status_col=9)
+        for load, rep in [(result.load(pr.code), result.report(pr.code))]
+    ], status_col=(9, 11))
 
     rows = []
     for pr in result.projects:
@@ -99,6 +103,17 @@ def export_workbook(result: WorkspaceResult, path: str | Path) -> None:
         "Date", "Lab day", "Delivered (lab-days)", "Worked (lab-days)", "Backlog at end of day",
     ], [[d.day, "Yes" if d.is_lab_day else "No", round(d.delivered, 4), round(d.done, 4), round(d.backlog, 4)]
         for d in m.backlog])
+
+    _sheet(wb, "Report writing", [
+        "Order", "Project code", "Lab complete (shared lab)", "Boreholes", "Writer-days", "Writing start",
+        "Report ready", "Report deadline", "Margin (days)", "Status",
+    ], [[i + 1, w.code, w.lab_complete, w.n_boreholes, round(w.writer_days, 4), w.writing_start, w.report_ready,
+         w.deadline, w.margin_days, w.status] for i, w in enumerate(m.writing)], status_col=9)
+
+    _sheet(wb, "Writing backlog", [
+        "Date", "Office day", "Ready to write (writer-days)", "Written (writer-days)", "Backlog at end of day",
+    ], [[d.day, "Yes" if d.is_lab_day else "No", round(d.delivered, 4), round(d.done, 4), round(d.backlog, 4)]
+        for d in m.writing_backlog])
 
     _sheet(wb, "Milestones", ["Project code", "Milestone", "Calculated", "Actual", "Variance (days, + = late)"], [
         [r.code, MILESTONE_LABELS[r.milestone], r.calculated, r.actual, r.variance_days] for r in m.milestones

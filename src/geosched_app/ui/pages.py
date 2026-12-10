@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from geosched import CalendarException
 
 from ..workspace import ProjectRecord
-from .charts import BacklogChart, GanttChart, GBar, GMarker, GRow, LegendItem
+from .charts import BacklogChart, GanttChart, GBar, GMarker, GRow, LegendItem, writing_chart
 from .common import (
     FIELD,
     FIELD_SPECS,
@@ -39,6 +39,8 @@ from .common import (
     QT_DATE_FMT,
     REPORT_SPECS,
     STATUS_TINT,
+    WRITING,
+    WRITING_SPECS,
     Col,
     KpiTile,
     error_text,
@@ -49,6 +51,7 @@ from .common import (
     hint,
     make_table,
     section_title,
+    status_rank,
     status_text,
     to_qdate,
     from_qdate,
@@ -112,7 +115,7 @@ def project_gantt_rows(app: MainWindow) -> list[GRow]:
                 GBar(est.first_delivered, load.lab_complete_shared, LAB,
                      f"<b>{load.code}</b> lab testing (shared lab)<br>{fmt_date(est.first_delivered)} → "
                      f"{fmt_date(load.lab_complete_shared)}<br>{signed(load.delay_days)} days vs lab alone", lane=1),
-            ],
+            ] + writing_bars(app, load.code, lane=1),
             markers=[GMarker(load.report_deadline, INK,
                              f"<b>{load.code}</b> report deadline {fmt_date(load.report_deadline)}<br>"
                              f"margin {load.margin_days} days — {status_text(load.status)}")],
@@ -120,8 +123,19 @@ def project_gantt_rows(app: MainWindow) -> list[GRow]:
     return rows
 
 
+def writing_bars(app: MainWindow, code: str, lane: int) -> list[GBar]:
+    """The report-writing bar (writing start -> report ready) of an included project."""
+    w = app.result.report(code)
+    if w is None:
+        return []
+    return [GBar(w.writing_start, w.report_ready, WRITING,
+                 f"<b>{code}</b> report writing<br>{fmt_date(w.writing_start)} → {fmt_date(w.report_ready)}"
+                 f"<br>{w.writer_days:g} writer-days · ready {w.margin_days} days before the deadline — "
+                 f"{status_text(w.status)}", lane=lane)]
+
+
 PROJECT_LEGEND = [LegendItem(FIELD, "Field work"), LegendItem(LAB, "Lab testing (shared lab)"),
-                  LegendItem(INK, "Report deadline", "diamond")]
+                  LegendItem(WRITING, "Report writing"), LegendItem(INK, "Report deadline", "diamond")]
 
 
 # --- Lab dashboard ----------------------------------------------------------------------
@@ -170,11 +184,12 @@ class DashboardPage(QWidget):
             Col("Report deadline", lambda r: r.report_deadline),
             Col("Margin", lambda r: r.margin_days, fmt=lambda v: f"{v} days",
                 tip="Report deadline − shared lab complete (calendar days)"),
-            Col("Status", lambda r: r.status, fmt=status_text, tint=lambda r: STATUS_TINT.get(r.status)),
+            Col("Status", lambda r: r.status, fmt=status_text, tint=lambda r: STATUS_TINT.get(r.status),
+                sort_key=status_rank),
         ])
         self.projects_table = make_table(self.projects_model, stretch_last=True)
         self.projects_table.doubleClicked.connect(
-            lambda idx: self.app.open_project(self.projects_model.rows[idx.row()].code))
+            lambda idx: self.app.open_project(self.projects_model.row_at(idx.row()).code))
         lay.addWidget(self.projects_table)
 
         lay.addWidget(section_title("Weekly lab load"))
@@ -185,10 +200,44 @@ class DashboardPage(QWidget):
             Col("Load", lambda w: w.load, fmt=lambda v: "–" if v is None else f"{v:.0%}",
                 tip="Delivered ÷ capacity"),
             Col("Backlog at week end", lambda w: w.backlog_end, fmt=lambda v: f"{v:.2f} lab-days"),
-            Col("Status", lambda w: w.status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.status)),
+            Col("Status", lambda w: w.status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.status),
+                sort_key=status_rank),
         ])
         self.weeks_table = make_table(self.weeks_model, stretch_last=True)
         lay.addWidget(self.weeks_table)
+
+        lay.addWidget(section_title("Report writing"))
+        self.writing_hint = hint("")
+        lay.addWidget(self.writing_hint)
+        wtiles = QHBoxLayout()
+        self.t_w_today = KpiTile("Writing backlog today")
+        self.t_w_peak = KpiTile("Peak writing backlog")
+        self.t_w_over = KpiTile("Days at writing overload")
+        self.t_w_risk = KpiTile("Reports ready late or tight")
+        for t in (self.t_w_today, self.t_w_peak, self.t_w_over, self.t_w_risk):
+            wtiles.addWidget(t)
+        lay.addLayout(wtiles)
+        self.writing = writing_chart()
+        lay.addWidget(self.writing)
+        self.writing_model = RowsModel([
+            Col("Project", lambda w: w.code),
+            Col("Lab complete (shared lab)", lambda w: w.lab_complete),
+            Col("Boreholes", lambda w: w.n_boreholes),
+            Col("Writer-days", lambda w: w.writer_days, fmt=lambda v: f"{v:g}",
+                tip="Fixed writer-days per report + writer-days per borehole × boreholes"),
+            Col("Writing start", lambda w: w.writing_start,
+                tip="First office day after the shared lab completes, or when the writers are free"),
+            Col("Report ready", lambda w: w.report_ready),
+            Col("Report deadline", lambda w: w.deadline),
+            Col("Margin", lambda w: w.margin_days, fmt=lambda v: f"{v} days",
+                tip="Report deadline − report ready (calendar days)"),
+            Col("Status", lambda w: w.status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.status),
+                sort_key=status_rank),
+        ])
+        self.writing_table = make_table(self.writing_model, stretch_last=True)
+        self.writing_table.doubleClicked.connect(
+            lambda idx: self.app.open_project(self.writing_model.row_at(idx.row()).code))
+        lay.addWidget(self.writing_table)
         lay.addStretch(1)
 
     def refresh(self) -> None:
@@ -226,6 +275,35 @@ class DashboardPage(QWidget):
         fit_height(self.projects_table)
         self.weeks_model.set_rows(m.weeks)
         fit_height(self.weeks_table, max_rows=60)
+        self._refresh_writing(today)
+
+    def _refresh_writing(self, today: dt.date) -> None:
+        m = self.app.result.master
+        s = self.app.ws.settings.master
+        writers = f"{s.report_writers:g} writer{'s' if s.report_writers != 1 else ''}"
+        self.writing_hint.setText(
+            f"Reports waiting to be written at the end of each day, in writer-days ({writers}). A report "
+            "can be started the office day after the shared lab completes the project's last batch. "
+            "Shaded days: office closed.")
+        w_today = next((d.backlog for d in m.writing_backlog if d.day == today), None)
+        if w_today is None:
+            self.t_w_today.set("–", "today is outside the period")
+        else:
+            st = ("OVERLOADED" if w_today >= s.report_overload_backlog - 1e-6 else
+                  "Busy" if w_today >= s.report_busy_backlog - 1e-6 else "OK")
+            self.t_w_today.set(f"{w_today:.2f}", f"writer-days · {status_text(st)}", st)
+        peak, peak_day = m.writing_peak
+        self.t_w_peak.set(f"{peak:.2f}" if peak_day else "–",
+                          f"writer-days on {fmt_date(peak_day)}" if peak_day else "")
+        self.t_w_over.set(str(m.writing_overload_days), f"backlog ≥ {s.report_overload_backlog:g} writer-days",
+                          "OVERLOADED" if m.writing_overload_days else None)
+        late = sum(w.status == "LATE" for w in m.writing)
+        tight = sum(w.status == "TIGHT" for w in m.writing)
+        self.t_w_risk.set(f"{late + tight}", f"{late} LATE · {tight} TIGHT (report ready vs deadline)",
+                          "LATE" if late else "TIGHT" if tight else ("OK" if m.writing else None))
+        self.writing.set_data(m.writing_backlog, s.report_busy_backlog, s.report_overload_backlog, today)
+        self.writing_model.set_rows(m.writing)
+        fit_height(self.writing_table)
 
 
 # --- Projects ---------------------------------------------------------------------------
@@ -283,6 +361,9 @@ class ProjectsPage(QWidget):
         def load(rec):
             return self.app.result.load(rec.code)
 
+        def rep(rec):
+            return self.app.result.report(rec.code)
+
         def set_status(rec, v):
             rec.status = v
             return rec
@@ -299,9 +380,15 @@ class ProjectsPage(QWidget):
             Col("Lab complete (shared lab)", lambda r: load(r).lab_complete_shared if load(r) else None),
             Col("Report deadline", lambda r: est(r).report_deadline if est(r) else None),
             Col("Margin", lambda r: load(r).margin_days if load(r) else None,
-                fmt=lambda v: "" if v is None else f"{v} days"),
+                fmt=lambda v: "" if v is None else f"{v} days",
+                tip="Report deadline − shared lab complete (calendar days)"),
             Col("Flag", lambda r: flag_of(self.app, r), fmt=status_text,
-                tint=lambda r: STATUS_TINT.get(flag_of(self.app, r))),
+                tint=lambda r: STATUS_TINT.get(flag_of(self.app, r)), sort_key=status_rank),
+            Col("Report ready", rep, fmt=lambda w: f"{fmt_date(w.report_ready)}  {status_text(w.status)}" if w else "",
+                tint=lambda r: STATUS_TINT.get(rep(r).status) if rep(r) else None,
+                sort_key=lambda w: w.report_ready if w else None,
+                tip="Report writing finished (Settings ▸ Report writing), and its status against the deadline: "
+                    "✕ LATE after it, ▲ TIGHT if only a day or two before"),
         ])
         self.model.edited.connect(lambda _r: self.app.changed())
         self.model.error.connect(self.app.show_error)
@@ -321,7 +408,7 @@ class ProjectsPage(QWidget):
 
     def _selected(self) -> ProjectRecord | None:
         idx = self.table.currentIndex()
-        return self.model.rows[idx.row()] if idx.isValid() else None
+        return self.model.row_at(idx.row()) if idx.isValid() else None
 
     def _with_selected(self, fn) -> None:
         rec = self._selected()
@@ -332,7 +419,7 @@ class ProjectsPage(QWidget):
 
     def _double_clicked(self, idx) -> None:
         if not self.model.cols[idx.column()].editable:
-            self.app.open_project(self.model.rows[idx.row()].code)
+            self.app.open_project(self.model.row_at(idx.row()).code)
 
     def new_project(self) -> None:
         dlg = NewProjectDialog(self, self.app.today())
@@ -397,7 +484,7 @@ class QueuePage(QWidget):
                 tint=lambda r: STATUS_TINT.get(load(r).status) if load(r) else None),
         ])
         self.table = make_table(self.model, stretch_last=True)
-        self.table.doubleClicked.connect(lambda idx: self.app.open_project(self.model.rows[idx.row()][1].key[0]))
+        self.table.doubleClicked.connect(lambda idx: self.app.open_project(self.model.row_at(idx.row())[1].key[0]))
         lay.addWidget(self.table, 1)
         self.filter.currentIndexChanged.connect(lambda _i: self._fill())
 
@@ -522,9 +609,20 @@ class SettingsPage(QWidget):
         bl.addWidget(hint("Settings of the shared lab queue. Lab/Office days per week should match the projects' "
                           "setting, or deliveries can land on days the lab is closed."))
         self.master_form = ModelForm(MASTER_SPECS, notes="master")
-        self.master_form.changed.connect(lambda m: self._set("master", m))
+        self.master_form.changed.connect(lambda m: self._set_master(MASTER_SPECS, m))
         self.master_form.error.connect(self.app.show_error)
         bl.addWidget(self.master_form)
+        lay.addWidget(box)
+
+        box = QGroupBox("Report writing (all projects)")
+        bl = QVBoxLayout(box)
+        bl.addWidget(hint("Writer-days per report = fixed writer-days + writer-days per borehole × boreholes. "
+                          "Reports are written one after another, first come first served, from the office day "
+                          "after the shared lab completes a project's last batch."))
+        self.writing_form = ModelForm(WRITING_SPECS, notes="master")
+        self.writing_form.changed.connect(lambda m: self._set_master(WRITING_SPECS, m))
+        self.writing_form.error.connect(self.app.show_error)
+        bl.addWidget(self.writing_form)
         lay.addWidget(box)
 
         box = QGroupBox("Defaults for new projects")
@@ -539,6 +637,12 @@ class SettingsPage(QWidget):
         setattr(self.app.ws.settings, key, model)
         self.app.changed()
 
+    def _set_master(self, specs, model) -> None:
+        """Two forms edit the Lab Master settings; each changes only its own fields."""
+        new = self.app.ws.settings.master.model_copy(update={sp.name: getattr(model, sp.name) for sp in specs})
+        self.master_form.model = self.writing_form.model = new
+        self._set("master", new)
+
     def refresh(self) -> None:
         self.path_label.setText(str(self.app.path) if self.app.path else
                                 "Not saved to a file — use File ▸ Save data file as…")
@@ -547,6 +651,7 @@ class SettingsPage(QWidget):
         self.hol_model.set_rows(s.holidays)
         fit_height(self.hol_table, max_rows=25)
         self.master_form.set_model(s.master)
+        self.writing_form.set_model(s.master)
         for key, form in self.def_forms.items():
             form.set_model(getattr(s, key))
 
@@ -569,6 +674,6 @@ class SettingsPage(QWidget):
         if not idx.isValid():
             self.app.show_error("Select a date first")
             return
-        day = self.hol_model.rows[idx.row()].day
+        day = self.hol_model.row_at(idx.row()).day
         self.app.ws.settings.holidays = [e for e in self.app.ws.settings.holidays if e.day != day]
         self.app.changed()
