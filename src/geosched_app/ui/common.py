@@ -44,6 +44,7 @@ FIELD = "#257de0"  # categorical slot 1: field / drilling
 FIELD_LIGHT = "#9dc8f7"  # same hue, lighter step: mobilization, contingency, demobilization
 LAB = "#f47230"  # categorical slot 2: lab
 WRITING = "#00b894"  # categorical slot 3: report writing
+WRITING_LIGHT = "#a6e6d4"  # same hue, lighter step: the writing period (lab complete to deadline)
 INPUT_BG = "#fffbe6"  # inputs: blue text on light yellow, as in the workbooks
 INPUT_INK = "#1d4ed8"
 
@@ -619,8 +620,10 @@ WRITING_SPECS = [
               tip="Writer-days of report writing done per office working day"),
     FieldSpec("report_base_days", "Writer-days per report (fixed)", hi=365, suffix="writer-days"),
     FieldSpec("report_days_per_borehole", "Writer-days per borehole", hi=100, suffix="writer-days"),
-    FieldSpec("report_busy_backlog", "Writing Busy when backlog reaches", hi=1000, suffix="writer-days"),
-    FieldSpec("report_overload_backlog", "Writing overloaded when backlog reaches", hi=1000, suffix="writer-days"),
+    FieldSpec("report_busy_pct", "Writing load Busy from", "pct", hi=500, decimals=0,
+              suffix="% of the writers' capacity"),
+    FieldSpec("report_overload_pct", "Writing load OVERLOADED above", "pct", hi=500, decimals=0,
+              suffix="% of the writers' capacity"),
     FieldSpec("report_tight_days", "TIGHT when report is ready fewer than", "int", hi=365,
               suffix="days before deadline"),
 ]

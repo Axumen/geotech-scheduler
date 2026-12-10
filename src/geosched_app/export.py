@@ -105,15 +105,18 @@ def export_workbook(result: WorkspaceResult, path: str | Path) -> None:
         for d in m.backlog])
 
     _sheet(wb, "Report writing", [
-        "Order", "Project code", "Lab complete (shared lab)", "Boreholes", "Writer-days", "Writing start",
-        "Report ready", "Report deadline", "Margin (days)", "Status",
-    ], [[i + 1, w.code, w.lab_complete, w.n_boreholes, round(w.writer_days, 4), w.writing_start, w.report_ready,
-         w.deadline, w.margin_days, w.status] for i, w in enumerate(m.writing)], status_col=9)
+        "Order", "Project code", "Lab complete (shared lab)", "Report deadline", "Office days in writing period",
+        "Boreholes", "Writer-days", "Writer-days per day", "Load status", "Writing start", "Report ready",
+        "Margin (days)", "Ready status",
+    ], [[i + 1, w.code, w.lab_complete, w.deadline, w.period_days, w.n_boreholes, round(w.writer_days, 4),
+         round(w.load, 4) if w.load is not None else None, w.load_status, w.writing_start, w.report_ready,
+         w.margin_days, w.status] for i, w in enumerate(m.writing)], status_col=(8, 12))
 
-    _sheet(wb, "Writing backlog", [
-        "Date", "Office day", "Ready to write (writer-days)", "Written (writer-days)", "Backlog at end of day",
-    ], [[d.day, "Yes" if d.is_lab_day else "No", round(d.delivered, 4), round(d.done, 4), round(d.backlog, 4)]
-        for d in m.writing_backlog])
+    _sheet(wb, "Writing load", [
+        "Date", "Office day", "Writing load (writer-days per day)", "Reports in their writing period", "Status",
+    ], [[d.day, "Yes" if d.is_office_day else "No", round(d.load, 4),
+         ", ".join(f"{code} {load:.2f}" for code, load in d.reports), d.status]
+        for d in m.writing_load], status_col=4)
 
     _sheet(wb, "Milestones", ["Project code", "Milestone", "Calculated", "Actual", "Variance (days, + = late)"], [
         [r.code, MILESTONE_LABELS[r.milestone], r.calculated, r.actual, r.variance_days] for r in m.milestones

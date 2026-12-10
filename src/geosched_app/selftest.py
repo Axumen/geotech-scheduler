@@ -33,8 +33,9 @@ def _checks() -> list[tuple[str, object, object]]:
         ("Peak backlog", (round(peak, 2), peak_day), (14.45, D(2026, 12, 7))),
         ("Days at overload", r.master.overload_days, 14),
         ("Lab workload", round(r.master.total_workload, 2), 43.45),
-        ("A report ready (report writing)", r.report("GEO-26-101").report_ready, D(2026, 12, 28)),
-        ("Peak writing backlog", r.master.writing_peak, (5.0, D(2026, 12, 21))),
+        ("A report ready (report writing)", r.report("GEO-26-101").report_ready, D(2026, 12, 26)),
+        ("A writing load", round(r.report("GEO-26-101").load, 2), 0.4),
+        ("Peak writing load", (round(r.master.writing_peak[0], 2), r.master.writing_peak[1]), (0.9, D(2027, 1, 5))),
     ]
 
 

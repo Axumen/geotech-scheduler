@@ -115,7 +115,7 @@ def project_gantt_rows(app: MainWindow) -> list[GRow]:
                 GBar(est.first_delivered, load.lab_complete_shared, LAB,
                      f"<b>{load.code}</b> lab testing (shared lab)<br>{fmt_date(est.first_delivered)} → "
                      f"{fmt_date(load.lab_complete_shared)}<br>{signed(load.delay_days)} days vs lab alone", lane=1),
-            ] + writing_bars(app, load.code, lane=1),
+            ] + writing_bars(app, load.code, lane=0),  # lane 1 ends the day writing starts
             markers=[GMarker(load.report_deadline, INK,
                              f"<b>{load.code}</b> report deadline {fmt_date(load.report_deadline)}<br>"
                              f"margin {load.margin_days} days — {status_text(load.status)}")],
@@ -123,15 +123,21 @@ def project_gantt_rows(app: MainWindow) -> list[GRow]:
     return rows
 
 
+def writing_tip(code: str, w) -> str:
+    """Tooltip for a report-writing bar: the writing period, its load and the report-ready date."""
+    per_day = "no office day left" if w.load is None else f"{w.load:.2f} writer-days per day"
+    return (f"<b>{code}</b> report writing {fmt_date(w.writing_start)} → {fmt_date(w.report_ready)}<br>"
+            f"{w.writer_days:g} writer-days in {w.period_days} office days ({fmt_date(w.lab_complete)} to "
+            f"{fmt_date(w.deadline)}): {per_day} — {status_text(w.load_status)}<br>"
+            f"ready {w.margin_days} days before the deadline — {status_text(w.status)}")
+
+
 def writing_bars(app: MainWindow, code: str, lane: int) -> list[GBar]:
     """The report-writing bar (writing start -> report ready) of an included project."""
     w = app.result.report(code)
     if w is None:
         return []
-    return [GBar(w.writing_start, w.report_ready, WRITING,
-                 f"<b>{code}</b> report writing<br>{fmt_date(w.writing_start)} → {fmt_date(w.report_ready)}"
-                 f"<br>{w.writer_days:g} writer-days · ready {w.margin_days} days before the deadline — "
-                 f"{status_text(w.status)}", lane=lane)]
+    return [GBar(w.writing_start, w.report_ready, WRITING, writing_tip(code, w), lane=lane)]
 
 
 PROJECT_LEGEND = [LegendItem(FIELD, "Field work"), LegendItem(LAB, "Lab testing (shared lab)"),
@@ -210,10 +216,10 @@ class DashboardPage(QWidget):
         self.writing_hint = hint("")
         lay.addWidget(self.writing_hint)
         wtiles = QHBoxLayout()
-        self.t_w_today = KpiTile("Writing backlog today")
-        self.t_w_peak = KpiTile("Peak writing backlog")
+        self.t_w_today = KpiTile("Writing load today")
+        self.t_w_peak = KpiTile("Peak writing load")
         self.t_w_over = KpiTile("Days at writing overload")
-        self.t_w_risk = KpiTile("Reports ready late or tight")
+        self.t_w_risk = KpiTile("Reports at risk")
         for t in (self.t_w_today, self.t_w_peak, self.t_w_over, self.t_w_risk):
             wtiles.addWidget(t)
         lay.addLayout(wtiles)
@@ -221,18 +227,27 @@ class DashboardPage(QWidget):
         lay.addWidget(self.writing)
         self.writing_model = RowsModel([
             Col("Project", lambda w: w.code),
-            Col("Lab complete (shared lab)", lambda w: w.lab_complete),
-            Col("Boreholes", lambda w: w.n_boreholes),
+            Col("Lab done", lambda w: w.lab_complete,
+                tip="Shared lab complete (the project's last batch): the writing period starts this day"),
+            Col("Deadline", lambda w: w.deadline, tip="Report deadline: the writing period ends this day"),
+            Col("Office days", lambda w: w.period_days,
+                tip="Office working days in the writing period (lab complete to deadline, both included)"),
             Col("Writer-days", lambda w: w.writer_days, fmt=lambda v: f"{v:g}",
-                tip="Fixed writer-days per report + writer-days per borehole × boreholes"),
-            Col("Writing start", lambda w: w.writing_start,
-                tip="First office day after the shared lab completes, or when the writers are free"),
+                tip="Total work: fixed writer-days per report + writer-days per borehole × boreholes"),
+            Col("Per day", lambda w: w.load, fmt=lambda v: "no days left" if v is None else f"{v:.2f}",
+                sort_key=lambda v: float("inf") if v is None else v,
+                tip="Writer-days needed per office day = writer-days ÷ office days"),
+            Col("Load", lambda w: w.load_status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.load_status),
+                sort_key=status_rank,
+                tip="✕ OVERLOADED: more per day than the writers can do; ▲ Busy: close to it"),
+            Col("Start", lambda w: w.writing_start,
+                tip="Writing start. Reports written one after another, first come first served: the day the lab "
+                    "completes, or when the writers finish the report before"),
             Col("Report ready", lambda w: w.report_ready),
-            Col("Report deadline", lambda w: w.deadline),
             Col("Margin", lambda w: w.margin_days, fmt=lambda v: f"{v} days",
                 tip="Report deadline − report ready (calendar days)"),
-            Col("Status", lambda w: w.status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.status),
-                sort_key=status_rank),
+            Col("Ready", lambda w: w.status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.status),
+                sort_key=status_rank, tip="Report ready vs deadline: ✕ LATE after it, ▲ TIGHT if just before"),
         ])
         self.writing_table = make_table(self.writing_model, stretch_last=True)
         self.writing_table.doubleClicked.connect(
@@ -282,26 +297,30 @@ class DashboardPage(QWidget):
         s = self.app.ws.settings.master
         writers = f"{s.report_writers:g} writer{'s' if s.report_writers != 1 else ''}"
         self.writing_hint.setText(
-            f"Reports waiting to be written at the end of each day, in writer-days ({writers}). A report "
-            "can be started the office day after the shared lab completes the project's last batch. "
-            "Shaded days: office closed.")
-        w_today = next((d.backlog for d in m.writing_backlog if d.day == today), None)
-        if w_today is None:
+            "Writing load = writer-days needed per office day, if each report is spread evenly over its "
+            "writing period (from the day the shared lab completes the project's last batch to the report "
+            f"deadline), added up for the reports being written that day. {writers} can do "
+            f"{s.report_writers:g} writer-day{'s' if s.report_writers != 1 else ''} a day: above "
+            f"{m.writing_overload:g} is ✕ OVERLOADED, from {m.writing_busy:g} ▲ Busy. Report ready = the reports "
+            "written one after another, first come first served. Shaded days: office closed.")
+        day = next((d for d in m.writing_load if d.day == today), None)
+        if day is None:
             self.t_w_today.set("–", "today is outside the period")
         else:
-            st = ("OVERLOADED" if w_today >= s.report_overload_backlog - 1e-6 else
-                  "Busy" if w_today >= s.report_busy_backlog - 1e-6 else "OK")
-            self.t_w_today.set(f"{w_today:.2f}", f"writer-days · {status_text(st)}", st)
+            self.t_w_today.set(f"{day.load:.2f}", f"writer-days per day · {status_text(day.status or 'OK')}",
+                               day.status or "OK")
         peak, peak_day = m.writing_peak
         self.t_w_peak.set(f"{peak:.2f}" if peak_day else "–",
-                          f"writer-days on {fmt_date(peak_day)}" if peak_day else "")
-        self.t_w_over.set(str(m.writing_overload_days), f"backlog ≥ {s.report_overload_backlog:g} writer-days",
+                          f"writer-days per day on {fmt_date(peak_day)}" if peak_day else "")
+        self.t_w_over.set(str(m.writing_overload_days), f"load above {m.writing_overload:.2f} writer-days per day",
                           "OVERLOADED" if m.writing_overload_days else None)
+        over = sum(w.load_status == "OVERLOADED" for w in m.writing)
         late = sum(w.status == "LATE" for w in m.writing)
         tight = sum(w.status == "TIGHT" for w in m.writing)
-        self.t_w_risk.set(f"{late + tight}", f"{late} LATE · {tight} TIGHT (report ready vs deadline)",
-                          "LATE" if late else "TIGHT" if tight else ("OK" if m.writing else None))
-        self.writing.set_data(m.writing_backlog, s.report_busy_backlog, s.report_overload_backlog, today)
+        risk = sum(w.load_status == "OVERLOADED" or w.status in ("LATE", "TIGHT") for w in m.writing)
+        self.t_w_risk.set(str(risk), f"{over} overloaded · {late} LATE · {tight} TIGHT",
+                          "LATE" if over or late else "TIGHT" if tight else ("OK" if m.writing else None))
+        self.writing.set_data(m.writing_load, m.writing_busy, m.writing_overload, today)
         self.writing_model.set_rows(m.writing)
         fit_height(self.writing_table)
 
@@ -616,9 +635,10 @@ class SettingsPage(QWidget):
 
         box = QGroupBox("Report writing (all projects)")
         bl = QVBoxLayout(box)
-        bl.addWidget(hint("Writer-days per report = fixed writer-days + writer-days per borehole × boreholes. "
-                          "Reports are written one after another, first come first served, from the office day "
-                          "after the shared lab completes a project's last batch."))
+        bl.addWidget(hint("Writer-days per report (its total work) = fixed writer-days + writer-days per borehole "
+                          "× boreholes. The writing period runs from the day the shared lab completes a project's "
+                          "last batch to its report deadline; writer-days ÷ office days in it = writing load per "
+                          "day. The writers' capacity is one writer-day a day per writer."))
         self.writing_form = ModelForm(WRITING_SPECS, notes="master")
         self.writing_form.changed.connect(lambda m: self._set_master(WRITING_SPECS, m))
         self.writing_form.error.connect(self.app.show_error)

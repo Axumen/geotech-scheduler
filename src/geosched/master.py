@@ -12,7 +12,7 @@ from .lab import BacklogDay, Batch, QueuedBatch, WeekLoad, daily_backlog, run_qu
 from .models import LabExportRow, MasterSettings, Milestone, TrackerEntry
 from .rounding import r6
 from .status import margin_status
-from .writing import ReportJob, WritingRow, run_writing_queue, writing_deliveries
+from .writing import ReportJob, WritingDay, WritingRow, daily_writing_load, load_levels, run_writing_queue
 
 #: Project-level LabExport columns; repeated on every row of a project.
 _PROJECT_FIELDS = (
@@ -84,10 +84,11 @@ class MasterResult:
     excluded_codes: tuple[str, ...]  # Done on the Tracker
     warnings: tuple[str, ...]
     overload_backlog: float
-    # Report writing (spec section 8): FIFO by shared-lab completion, in writer-days.
-    writing: tuple[WritingRow, ...] = ()
-    writing_backlog: tuple[BacklogDay, ...] = ()
-    report_overload_backlog: float = 10.0
+    # Report writing (spec section 8): load in each writing period, and the FIFO writing queue.
+    writing: tuple[WritingRow, ...] = ()  # FIFO order
+    writing_load: tuple[WritingDay, ...] = ()  # writer-days needed per day, from calendar_start
+    writing_busy: float = 0.8  # writer-days per day (Busy from)
+    writing_overload: float = 1.0  # writer-days per day (OVERLOADED above)
 
     @property
     def total_workload(self) -> float:
@@ -118,17 +119,17 @@ class MasterResult:
 
     @property
     def writing_peak(self) -> tuple[float, dt.date | None]:
-        """Highest end-of-day report-writing backlog (writer-days) and the first date it occurs."""
-        best: BacklogDay | None = None
-        for d in self.writing_backlog:
-            if best is None or r6(d.backlog) > r6(best.backlog):
+        """Highest daily writing load (writer-days per day) and the first date it occurs."""
+        best: WritingDay | None = None
+        for d in self.writing_load:
+            if best is None or r6(d.load) > r6(best.load):
                 best = d
-        return (best.backlog, best.day) if best else (0.0, None)
+        return (best.load, best.day) if best and r6(best.load) > 0 else (0.0, None)
 
     @property
     def writing_overload_days(self) -> int:
-        """Calendar days whose writing backlog is at or above the report-writing overload level."""
-        return sum(1 for d in self.writing_backlog if r6(d.backlog) >= self.report_overload_backlog)
+        """Office days whose writing load is more than the writers can do (OVERLOADED)."""
+        return sum(1 for d in self.writing_load if d.status == "OVERLOADED")
 
     def report(self, code: str) -> WritingRow:
         for w in self.writing:
@@ -194,7 +195,7 @@ def run_lab_master(
     weeks: list[WeekLoad] = []
     projects: list[ProjectLoad] = []
     writing: list[WritingRow] = []
-    writing_backlog: list[BacklogDay] = []
+    writing_load: list[WritingDay] = []
     calendar_start: dt.date | None = None
 
     if included:
@@ -253,16 +254,14 @@ def run_lab_master(
                 )
             )
 
-        # Report writing (section 8): from the office day after the shared lab completes.
+        # Report writing (section 8): writing period = shared lab complete .. report deadline.
         jobs = [ReportJob(p.code, p.lab_complete_shared, p.n_batches, p.report_deadline) for p in projects]
         writing = run_writing_queue(jobs, settings, lab_cal)
-        arrivals = writing_deliveries(writing, lab_cal)
-        writing_backlog = daily_backlog(arrivals, lab_cal, calendar_start, capacity=settings.report_writers)
-        week_end = monday_of(writing_backlog[-1].day) + dt.timedelta(days=6)
-        if writing_backlog[-1].day != week_end:
-            writing_backlog = daily_backlog(
-                arrivals, lab_cal, calendar_start, end=week_end, capacity=settings.report_writers
-            )
+        last = max([calendar_start] + [w.deadline for w in writing] + [w.report_ready for w in writing])
+        busy, overload = load_levels(settings)
+        writing_load = daily_writing_load(
+            writing, lab_cal, calendar_start, monday_of(last) + dt.timedelta(days=6), busy, overload
+        )
 
     shared_by_code = {p.code: p.lab_complete_shared for p in projects}
     milestones: list[MilestoneRow] = []
@@ -296,6 +295,7 @@ def run_lab_master(
         warnings=tuple(warnings),
         overload_backlog=settings.overload_backlog,
         writing=tuple(writing),
-        writing_backlog=tuple(writing_backlog),
-        report_overload_backlog=settings.report_overload_backlog,
+        writing_load=tuple(writing_load),
+        writing_busy=load_levels(settings)[0],
+        writing_overload=load_levels(settings)[1],
     )

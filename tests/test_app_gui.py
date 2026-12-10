@@ -191,12 +191,14 @@ def test_excel_export(win, tmp_path):
     projects = {r[0]: r for r in wb["Projects"].iter_rows(min_row=2, values_only=True)}
     assert projects["GEO-26-102"][5].date() == D(5, "Jan", 2027)
     assert wb["Lab queue"].max_row == 18  # header + 17 deliveries
-    assert projects["GEO-26-101"][10].date() == D(28, "Dec", 2026)  # report ready
+    assert projects["GEO-26-101"][10].date() == D(26, "Dec", 2026)  # report ready
     writing = [r for r in wb["Report writing"].iter_rows(min_row=2, values_only=True)]
-    assert [(r[1], r[6].date(), r[9]) for r in writing] == [
-        ("GEO-26-101", D(28, "Dec", 2026), "OK"), ("GEO-26-102", D(12, "Jan", 2027), "OK"),
-        ("GEO-26-103", D(12, "Feb", 2027), "TIGHT")]
-    assert wb["Writing backlog"].max_row > 1
+    assert [(r[1], r[4], r[7], r[8], r[10].date(), r[12]) for r in writing] == [
+        ("GEO-26-101", 15, 0.4, "OK", D(26, "Dec", 2026), "OK"),
+        ("GEO-26-102", 11, 0.5, "OK", D(11, "Jan", 2027), "OK"),
+        ("GEO-26-103", 8, 0.75, "OK", D(11, "Feb", 2027), "OK")]
+    load = {r[0].date(): r for r in wb["Writing load"].iter_rows(min_row=2, values_only=True)}
+    assert load[D(5, "Jan", 2027)][2:] == (0.9, "GEO-26-101 0.40, GEO-26-102 0.50", "Busy")
 
 
 def test_window_has_the_app_icon(win, qapp):
@@ -250,10 +252,14 @@ def test_user_guide_opens_and_its_worked_examples_match_the_engine(win):
     assert est.report_deadline.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
     assert f"{bh1.lab.workload:.1f} lab-days" in GUIDE_HTML
     w = win.result.report("GEO-26-101")  # A with B and C in the queue
-    for d in (w.lab_complete, w.writing_start, w.report_ready):
+    for d in (w.lab_complete, w.writing_start, w.report_ready, w.deadline):
         assert d.strftime("%a %d %b %Y").replace(" 0", " ") in GUIDE_HTML
     flat = " ".join(GUIDE_HTML.split())
-    assert f"= {w.writer_days:g} writer-days" in flat and f"{w.margin_days} days before the deadline" in flat
+    assert f"{w.period_days} office days" in flat
+    assert f"= {w.writer_days:g} writer-days → {w.writer_days:g} ÷ {w.period_days} = {w.load:.2f}" in flat
+    assert f"{w.margin_days} days before the deadline" in flat
+    peak, _day = win.result.master.writing_peak
+    assert f"= {peak:.2f} a day (Busy)" in flat
 
 
 # --- sorting, Enter moves down, report writing --------------------------------------------
@@ -332,10 +338,13 @@ def test_sorted_dashboard_and_projects_rows_open_the_right_project(win):
     click_heading(pp.table, "Code")
     pp.table.selectRow(0)
     assert pp._selected().code == "GEO-26-103"
-    # status columns sort by severity, not alphabetically
-    click_heading(dash.writing_table, "Status")
-    click_heading(dash.writing_table, "Status")
-    assert column(dash.writing_model, "Status")[0] == "▲ TIGHT"
+    # status columns sort by severity, not alphabetically; blanks last
+    win.show_page(0)
+    click_heading(dash.weeks_table, "Status")
+    statuses = column(dash.weeks_model, "Status")
+    assert statuses[0] == "✓ OK" and statuses[-1] == "" and statuses[-3] == "✕ OVERLOADED"
+    click_heading(dash.weeks_table, "Status")
+    assert column(dash.weeks_model, "Status")[:3] == ["✕ OVERLOADED", "✕ OVERLOADED", "▲ Busy"]
 
 
 def test_natural_sort_of_ids_and_blanks_last():
@@ -419,19 +428,26 @@ def test_enter_moves_down_the_sorted_view(win, qapp):
 def test_report_writing_on_the_dashboard_and_project_page(win):
     dash = win.dashboard
     assert column(dash.writing_model, "Project") == ["GEO-26-101", "GEO-26-102", "GEO-26-103"]
-    assert column(dash.writing_model, "Report ready") == ["28-Dec-26", "12-Jan-27", "12-Feb-27"]
-    assert column(dash.writing_model, "Status") == ["✓ OK", "✓ OK", "▲ TIGHT"]
-    assert dash.t_w_peak.value.text() == "5.00" and dash.t_w_over.value.text() == "0"
-    assert dash.t_w_risk.value.text() == "1"
-    assert dash.writing.days and dash.writing.unit == "writer-days"
+    assert column(dash.writing_model, "Lab done") == column(dash.writing_model, "Start")
+    assert column(dash.writing_model, "Office days") == ["15", "11", "8"]
+    assert column(dash.writing_model, "Per day") == ["0.40", "0.50", "0.75"]
+    assert column(dash.writing_model, "Load") == ["✓ OK"] * 3
+    assert column(dash.writing_model, "Report ready") == ["26-Dec-26", "11-Jan-27", "11-Feb-27"]
+    assert column(dash.writing_model, "Ready") == ["✓ OK"] * 3
+    assert dash.t_w_peak.value.text() == "0.90" and "05-Jan-27" in dash.t_w_peak.sub.text()
+    assert dash.t_w_over.value.text() == "0" and dash.t_w_risk.value.text() == "0"
+    assert dash.writing.days and dash.writing.unit == "writer-days per day"
+    assert (dash.writing.busy, dash.writing.overload) == (0.8, 1.0)
     win.open_project("GEO-26-101")
     page = win.project_page
-    assert page.t_ready.value.text() == "28-Dec-26"
-    labels = [r.label for r in page.gantt.rows]
-    assert labels.index("Report writing") == labels.index("Report deadline") - 1
+    assert page.t_ready.value.text() == "26-Dec-26" and page.t_wload.value.text() == "0.40"
+    assert page.t_shared.sub.text() == "alone 17-Dec-26 · +2 days"
+    row = next(r for r in page.gantt.rows if r.label == "Report writing")
+    assert [(b.start, b.end) for b in row.bars] == [(D(19, "Dec", 2026), D(8, "Jan", 2027)),
+                                                    (D(19, "Dec", 2026), D(26, "Dec", 2026))]
     win.show_page(1)
     assert column(win.projects.model, "Report ready") == [
-        "28-Dec-26  ✓ OK", "12-Jan-27  ✓ OK", "12-Feb-27  ▲ TIGHT"]
+        "26-Dec-26  ✓ OK", "11-Jan-27  ✓ OK", "11-Feb-27  ✓ OK"]
 
 
 def test_report_writing_settings_drive_the_writing_queue(win):
@@ -439,12 +455,20 @@ def test_report_writing_settings_drive_the_writing_queue(win):
     form = win.settings_page.writing_form
     form.editors["report_days_per_borehole"].setValue(2.0)  # 3 + 2 x 6 = 15 writer-days for A
     w = win.result.report("GEO-26-101")
-    assert w.writer_days == 15 and w.report_ready == D(9, "Jan", 2027) and w.status == "LATE"
+    assert (w.writer_days, w.load, w.load_status) == (15, 1.0, "Busy")  # 15 in 15 office days
+    assert (w.report_ready, w.status) == (D(8, "Jan", 2027), "TIGHT")
+    assert win.result.report("GEO-26-102").load_status == "OVERLOADED"  # 13 in 11 office days
+    assert win.result.master.writing_overload_days > 0
     form.editors["report_writers"].setValue(3)
-    assert win.result.report("GEO-26-101").report_ready == D(26, "Dec", 2026)
+    w = win.result.report("GEO-26-101")
+    assert w.report_ready == D(24, "Dec", 2026) and w.load_status == "OK"
+    assert win.result.master.writing_overload_days == 0
     # the two Lab Master forms change their own fields only
     win.settings_page.master_form.editors["busy_backlog"].setValue(7)
     m = win.ws.settings.master
     assert (m.busy_backlog, m.report_writers, m.report_days_per_borehole) == (7, 3, 2)
-    form.editors["report_overload_backlog"].setValue(4)
-    assert win.dashboard.t_w_over.value.text() != "" and win.result.master.writing_overload_days > 0
+    form.editors["report_overload_pct"].setValue(50)  # OVERLOADED above 1.5 writer-days a day
+    assert win.ws.settings.master.report_overload_pct == 0.5
+    assert win.result.report("GEO-26-103").load_status == "OVERLOADED"  # 15 in 8 days = 1.875
+    win.show_page(0)
+    assert win.dashboard.t_w_over.value.text() == str(win.result.master.writing_overload_days) != "0"

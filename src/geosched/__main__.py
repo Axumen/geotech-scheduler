@@ -46,15 +46,17 @@ def main() -> None:
     for w in m.weeks:
         load = f"{w.load:.0%}" if w.load is not None else "-"
         print(f"{fd(w.week_start):11}{w.capacity:>9.0f}{w.delivered:>10.2f}{load:>7}{w.backlog_end:>9.2f}  {w.status}")
-    print("\nReport writing (shared lab complete -> report ready)")
-    print(f"{'Project':12}{'Lab done':>11}{'BH':>4}{'Writer-d':>9}{'Start':>11}{'Ready':>11}{'Deadline':>11}"
-          f"{'Margin':>8}  Status")
+    print("\nReport writing (writing period = shared lab complete .. report deadline)")
+    print(f"{'Project':12}{'Lab done':>11}{'Deadline':>11}{'Days':>5}{'Writer-d':>9}{'Per day':>8}  {'Load':11}"
+          f"{'Start':>10}{'Ready':>11}{'Margin':>7}  Status")
     for r in m.writing:
-        print(f"{r.code:12}{fd(r.lab_complete):>11}{r.n_boreholes:>4}{r.writer_days:>9.2f}{fd(r.writing_start):>11}"
-              f"{fd(r.report_ready):>11}{fd(r.deadline):>11}{r.margin_days:>8}  {r.status}")
+        per_day = f"{r.load:.2f}" if r.load is not None else "-"
+        print(f"{r.code:12}{fd(r.lab_complete):>11}{fd(r.deadline):>11}{r.period_days:>5}{r.writer_days:>9.2f}"
+              f"{per_day:>8}  {r.load_status:11}{fd(r.writing_start):>10}{fd(r.report_ready):>11}"
+              f"{r.margin_days:>7}  {r.status}")
     wpeak, wday = m.writing_peak
-    print(f"Writing {m.total_writer_days:.2f} writer-days; peak writing backlog {wpeak:.2f} on {fd(wday)}; "
-          f"{m.writing_overload_days} days at overload")
+    print(f"Writing {m.total_writer_days:.2f} writer-days; peak writing load {wpeak:.2f} writer-days/day on "
+          f"{fd(wday)}; {m.writing_overload_days} days over {m.writing_overload:g} writer-days/day")
     for warning in m.warnings:
         print("WARNING:", warning)
 

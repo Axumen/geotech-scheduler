@@ -77,7 +77,7 @@ class BacklogDay:
     day: dt.date
     is_lab_day: bool
     delivered: float  # E_d: lab-days (workload / factor) delivered on this date
-    capacity: float  # cap_d: 1 on lab days (writers, for report writing), else 0
+    capacity: float  # cap_d: 1 on lab days, else 0
     done: float  # MIN(B_{d-1} + E_d, cap_d)
     backlog: float  # B_d at the end of the day
 
@@ -87,14 +87,11 @@ def daily_backlog(
     lab_cal: WorkCalendar,
     start: dt.date,
     end: dt.date | None = None,
-    capacity: float = 1.0,
 ) -> list[BacklogDay]:
     """``B_d = MAX(0, B_{d-1} + E_d - cap_d)`` from ``start``.
 
     Runs to ``end`` or, if later, until the backlog has cleared after the last delivery.
     ``deliveries`` are ``(date, lab-days)`` pairs with the capacity factor already applied.
-    ``capacity`` is cleared per working day (1 lab-day for the lab; the number of writers for
-    report writing).
     """
     per_day: dict[dt.date, float] = defaultdict(float)
     for d, e in deliveries:
@@ -108,7 +105,7 @@ def daily_backlog(
     while True:
         e = per_day.get(d, 0.0)
         is_lab = lab_cal.is_working(d)
-        cap = capacity if is_lab else 0.0
+        cap = 1.0 if is_lab else 0.0
         backlog = max(0.0, prev + e - cap)
         out.append(BacklogDay(d, is_lab, e, cap, min(prev + e, cap), backlog))
         prev = backlog

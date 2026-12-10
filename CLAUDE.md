@@ -137,25 +137,30 @@ workload (lab-days) = nSPT * pct_SPT_tested / out_SPT + nUD / out_UD + n_rock / 
   mobilization start, drilling start (first hole), drilling complete (last hole),
   field work complete, first samples delivered, lab complete (shared / alone), report deadline vs submitted.
 
-### 8. Report writing (user request 10-Dec-26; not in the workbooks)
-- Overload check for the report-writing period: from the last batch's shared-lab results to the report
-  deadline (user choice 10-Dec-26: writing starts when the last batch's lab results are ready).
-- Workload per report (user choice: "fixed amount of days + f(number of boreholes)"):
+### 8. Report writing (user requests 10-Dec-26; not in the workbooks)
+- **Writing period** of a report: from the day the shared lab completes the project's last batch
+  (`lab_complete_shared`) to the report deadline, **both days included** (user decision 10-Dec-26: writing
+  starts the same day the lab finishes). `period_days` = office working days in it
+  (`office_days_through(deadline) - office_days_before(lab_complete)`), 0 if the deadline is before the
+  lab completes. Writing uses the Lab Master's Lab/Office calendar (office = lab).
+- **Total work** per report (user choice: "fixed amount of days + f(number of boreholes)"):
   `writer_days = report_base_days + report_days_per_borehole * n_boreholes` (linear; placeholders 3.0 and
   0.5; `n_boreholes` = the project's included LabExport rows). One writer to start with (`report_writers`).
-- Writing uses the Lab Master's Lab/Office calendar (office = lab). Available index
-  `a = office_days_through(lab_complete_shared)`, i.e. the earliest writing day is the office working day
-  after the shared lab completes.
-- Queue: first come, first served by `a`; ties keep project order (Data/paste order).
-  `start = MAX(a, previous finish)`; `finish = start + writer_days / report_writers`;
+- **Writing load** (user decision 10-Dec-26: overload = more writer-days of work per day than the writers can
+  do, e.g. 6 writer-days in 3 office days = 2.0 a day for 1 writer → overloaded):
+  `load = writer_days / period_days` writer-days per office day. Writers' capacity = `report_writers`
+  writer-days a day. `OVERLOADED` if `ROUND(load,6) > report_overload_pct * report_writers` (default 100%),
+  `Busy` if ≥ `report_busy_pct * report_writers` (default 80%), `OK` otherwise. A report with no office
+  days left (`period_days` = 0) and work to do is `OVERLOADED`.
+- **Daily writing load** (dashboard chart): on each office day, the sum of the loads of the reports whose
+  writing period includes that day; same Busy / OVERLOADED levels. Runs from the Lab Master calendar start
+  to the Sunday of the week of the latest deadline or report-ready date. Overload days = days OVERLOADED.
+- **Report ready** (reports written one after another at full capacity): first come, first served by
+  `a = office_days_before(lab_complete_shared)`; ties keep project order (Data/paste order, confirmed
+  10-Dec-26). `start = MAX(a, previous finish)`; `finish = start + writer_days / report_writers`;
   writing start = `OfficeDate(INT(start)+1)`; report ready = `OfficeDate(MAX(ROUNDUP(finish), INT(start)+1))`.
 - `margin = report_deadline - report_ready` (calendar days); `LATE` if < 0, `TIGHT` if < `report_tight_days`
-  (default 2), else `OK`.
-- Writing backlog (writer-days): `E_d = writer_days` on each report's first possible writing day
-  (`OfficeDate(a+1)`), `cap_d = report_writers` on office days else 0, `B_d = MAX(0, B_{d-1} + E_d - cap_d)`;
-  Busy ≥ 5, OVERLOADED ≥ 10 writer-days (`report_busy_backlog`, `report_overload_backlog`).
-- Engine choices not yet confirmed by the user: the start rule (next office day, not the same day), FIFO
-  by lab completion with project-order ties, the 2-day TIGHT threshold, and the placeholder writer-days.
+  (default 2, confirmed 10-Dec-26), else `OK`.
 
 ### LabExport columns (A–N)
 Project code (falls back to project name if blank or `[Job No.]`), Project name, Field work complete,
@@ -181,7 +186,7 @@ Rock core specimens, Mobilization start, Drilling start, Drilling complete (last
 | Test cycle time | 3 lab working days (10–14 if consolidation tests) |
 | Report period | 30 calendar days after demobilization |
 | Backlog warning / overload | 5 / 10 lab-days; TIGHT margin 7 days |
-| Report writing | 1 writer; 3 writer-days per report + 0.5 per borehole; Busy / overload 5 / 10 writer-days; TIGHT if ready < 2 days before the deadline |
+| Report writing | 1 writer; 3 writer-days per report + 0.5 per borehole; writing load Busy from 80%, OVERLOADED above 100% of the writers' capacity; TIGHT if ready < 2 days before the deadline |
 | Exceptions (Off for all groups) | 30 Nov, 8 Dec, 25 Dec, 30 Dec 2026; 1 Jan, 25–26 Mar, 9 Apr, 1 May 2027 |
 
 Production and lab rates are starting values, not site data. PH holidays must be re-checked against
@@ -199,8 +204,10 @@ each year's proclamation; special non-working days are added by hand.
 - Lab completion is driven by delivery dates: samples per borehole, FIFO queue across projects.
 - Done switch instead of deleting rows; everything keyed by **project code**, never row position.
 - Keep the drilling estimate and the Lab Master separate (for now).
-- Report writing has its own overload check (section 8): writing starts when the last batch's shared-lab
-  results are ready; writer-days = fixed + per borehole; 1 writer (user answers 10-Dec-26).
+- Report writing has its own overload check (section 8): writing starts the **same day** the shared lab
+  completes the last batch; writer-days (fixed + per borehole) are the report's total work, spread over the
+  office days to the deadline; overloaded when that needs more writer-days a day than the writers can do;
+  1 writer (user answers 10-Dec-26).
 - No cost estimation.
 
 ## Golden test cases (current defaults)
@@ -237,9 +244,19 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
 - A shared 19 Dec (+2 vs alone), B shared 5 Jan 2027 (alone 22 Dec, +14), C 5 Feb 2027 (+0); all OK.
 - Peak backlog 14.45 lab-days on 7 Dec 2026; 14 days ≥ overload; workload 43.45; busiest week 256% (w/c 30 Nov).
 - Lab Master with **only** A must reproduce A's drilling-sheet lab dates exactly (all 6 batches).
-- Report writing (section 8 defaults): A alone: writing 18 Dec → ready Thu 24 Dec 2026. A+B+C: A writing
-  Mon 21 Dec → ready Mon 28 Dec (margin 11, OK); B 6 Jan → Tue 12 Jan 2027 (5.5 writer-days, margin 4, OK);
-  C 6 Feb → Fri 12 Feb 2027 (margin 1, TIGHT); peak writing backlog 5.0 on 21 Dec, 0 days at overload.
+- Report writing (section 8 defaults): A alone: writing Thu 17 Dec → ready Wed 23 Dec 2026 (margin 16;
+  6 writer-days in 17 office days). A+B+C (all loads OK, all ready OK):
+
+  | Project | Writing period | Office days | Writer-days | Load | Writing → ready | Margin |
+  |---|---|---|---|---|---|---|
+  | A | Sat 19 Dec 2026 – Fri 8 Jan 2027 | 15 | 6 | 0.40 | 19 Dec → Sat 26 Dec | 13 |
+  | B | Tue 5 Jan – Sat 16 Jan 2027 | 11 | 5.5 | 0.50 | 5 Jan → Mon 11 Jan | 5 |
+  | C | Fri 5 Feb – Sat 13 Feb 2027 | 8 | 6 | 0.75 | 5 Feb → Thu 11 Feb | 2 |
+
+  Daily writing load: 0.40 from 19 Dec (A), 0.90 Busy 5–8 Jan 2027 (A + B), 0.50 9–16 Jan (B), 0.75
+  5–13 Feb (C); peak 0.90 on 5 Jan 2027; 0 overload days. With 2 writer-days per borehole: A 15 writer-days
+  in 15 days = 1.00 Busy, ready 8 Jan (TIGHT); B 13 in 11 = 1.18 and C 15 in 8 = 1.875 OVERLOADED (both
+  LATE); peak 2.18 on 5 Jan; 19 overload days.
 
 ## Planned program
 
@@ -286,6 +303,9 @@ Lab Master's days/week or holidays differ from a drilling sheet's.
 Engine choices not yet confirmed by the user:
 - Input validation rejects duplicate BH IDs within a project and duplicate exception dates;
   `Date(k)` with k < 1 (a zero-length schedule) raises an error.
+- Report writing (section 8): the deadline day counts as a writing day; a load of exactly 100% of the
+  writers' capacity is Busy, not OVERLOADED; Busy from 80%; a report with no office days left is flagged
+  OVERLOADED but adds nothing to the daily writing-load chart.
 
 ## Desktop app (`src/geosched_app/`)
 
@@ -300,8 +320,10 @@ Engine choices not yet confirmed by the user:
   app asks (find it / start a new empty file / quit) instead of starting empty.
 - **Data file compatibility — do not break:**
   - The file carries `schema_version` (format number) and `saved_by` (e.g. `GeoSched 0.3.0`).
-    Format 1 = v0.2.0, format 2 = v0.3.0 (added `saved_by`), format 3 = v0.4.0 (Lab Master report-writing
-    settings; `report_days_per_borehole` is 0.75 in its sample file).
+    Format 1 = v0.2.0, format 2 = v0.3.0 (added `saved_by`), format 3 = development builds of
+    v0.4.0 only (report writing with a writer-days backlog; `report_days_per_borehole` is 0.75 in its
+    sample file), format 4 = v0.4.0 (writing-load levels `report_busy_pct` / `report_overload_pct`
+    replace the backlog levels; `report_busy_pct` is 0.7 in its sample file).
   - Any change to what is stored (new/renamed/removed field, changed meaning) bumps
     `SCHEMA_VERSION` in `workspace.py`, adds a migration `MIGRATIONS[n]` (raw JSON format n → n+1)
     and adds a sample file `tests/data/geosched-data-format<N>.json` written by that version.
@@ -354,10 +376,13 @@ Engine choices not yet confirmed by the user:
   The workbooks' own notes were not available; the wording comes from this file's rules. If the user
   supplies the workbooks, align the wording with their notes.
 - Next version (user request 10-Dec-26): sortable tables, spreadsheet-style entry (type, Enter, next row),
-  and the report-writing overload (spec section 8): dashboard "Report writing" section (tiles, writer-days
-  backlog chart in palette slot 3 aqua `#00b894`, queue table), writing bars on both Gantts, Report ready on
-  the Projects page and project page, Settings ▸ Report writing, Excel sheets "Report writing" and
-  "Writing backlog", data format 3.
+  and the report-writing overload (spec section 8, reworked the same day to the user's answers):
+  dashboard "Report writing" section (tiles: writing load today, peak, overload days, reports at risk;
+  daily writing-load chart in palette slot 3 aqua `#00b894`; table with writing period, writer-days, load
+  per day, report ready), writing bars on both Gantts (project page: writing period light `#a6e6d4` and
+  writing `#00b894` on one row), Report ready on the Projects page, project-page tiles "Writing load" and
+  "Report ready" (the lab-alone tile was folded into the shared-lab tile so the row fits the window),
+  Settings ▸ Report writing, Excel sheets "Report writing" and "Writing load", data format 4.
 
 ## Excel implementation notes (if editing the workbooks)
 

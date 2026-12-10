@@ -1,17 +1,16 @@
-"""Hand-drawn charts (QPainter): daily lab backlog and Gantt bars. No chart library needed."""
+"""Hand-drawn charts (QPainter): daily bars (lab backlog, writing load) and Gantt bars. No chart library."""
 
 from __future__ import annotations
 
 import datetime as dt
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
-
-from geosched.lab import BacklogDay
 
 from .common import AXIS, BORDER, GRID, INK, INK2, LAB, STATUS_INK, SURFACE, WRITING, fmt_date
 
@@ -55,26 +54,33 @@ class _Chart(QWidget):
 
 # --- backlog ----------------------------------------------------------------------------
 class BacklogChart(_Chart):
-    """End-of-day backlog, one bar per calendar day.
-
-    The lab backlog is lab-days of bench work waiting; the report-writing backlog (``writing()``)
-    is writer-days of reports waiting to be written.
-    """
+    """One bar per calendar day: the lab backlog (lab-days of bench work waiting at the end of the day)
+    by default, or another daily series such as the report-writing load (``writing_chart``)."""
 
     def __init__(self, parent=None, *, unit: str = "lab-days", color: str = LAB,
-                 empty: str = "No samples in the lab queue", arrived: str = "Delivered", worked: str = "worked",
+                 empty: str = "No samples in the lab queue", label: str = "Backlog at end of day",
+                 value: Callable[[Any], float] = lambda d: d.backlog,
+                 is_open: Callable[[Any], bool] = lambda d: d.is_lab_day,
+                 status: Callable[[Any], str] | None = None,
+                 details: Callable[[Any], list[str]] | None = None,
                  closed: str = "Lab closed (rest day or holiday)") -> None:
         super().__init__(parent)
-        self.unit, self.color, self.empty = unit, color, empty
-        self.arrived, self.worked, self.closed = arrived, worked, closed
-        self.days: list[BacklogDay] = []
+        self.unit, self.color, self.empty, self.label, self.closed = unit, color, empty, label, closed
+        self.value, self.is_open = value, is_open
+        self.status_of = status or self._threshold_status
+        self.details = details or (lambda d: [f"Delivered {d.delivered:.2f} · worked {d.done:.2f}"])
+        self.days: list[Any] = []
         self.busy = 5.0
         self.overload = 10.0
         self.today: dt.date | None = None
         self.hover: int | None = None
         self.setFixedHeight(250)
 
-    def set_data(self, days: Sequence[BacklogDay], busy: float, overload: float, today: dt.date | None) -> None:
+    def _threshold_status(self, d) -> str:
+        v = self.value(d)
+        return "Overloaded" if v >= self.overload - 1e-6 else "Busy" if v >= self.busy - 1e-6 else ""
+
+    def set_data(self, days: Sequence[Any], busy: float, overload: float, today: dt.date | None) -> None:
         self.days, self.busy, self.overload, self.today = list(days), busy, overload, today
         self.hover = None
         self.update()
@@ -96,7 +102,7 @@ class BacklogChart(_Chart):
             p.setPen(QColor(INK2))
             p.drawText(self.rect(), Qt.AlignCenter, self.empty)
             return
-        top_val = max(max(d.backlog for d in self.days), self.overload) * 1.12
+        top_val = max(max(self.value(d) for d in self.days), self.overload) * 1.12
         step = nice_step(top_val)
         ymax = math.ceil(top_val / step) * step
 
@@ -108,7 +114,7 @@ class BacklogChart(_Chart):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#f4f4f4"))
         for i, d in enumerate(self.days):
-            if not d.is_lab_day:
+            if not self.is_open(d):
                 p.drawRect(QRectF(plot.left() + i * slot, plot.top(), slot, plot.height()))
         # gridlines + y labels
         v = 0.0
@@ -122,10 +128,11 @@ class BacklogChart(_Chart):
         # bars (2px surface gap between neighbours, rounded top, square on the baseline)
         gap = 2 if slot >= 5 else 0
         for i, d in enumerate(self.days):
-            if d.backlog <= 1e-9:
+            v = self.value(d)
+            if v <= 1e-9:
                 continue
             x = plot.left() + i * slot + gap / 2
-            rect = QRectF(x, y_of(d.backlog), max(1.0, slot - gap), plot.bottom() - y_of(d.backlog))
+            rect = QRectF(x, y_of(v), max(1.0, slot - gap), plot.bottom() - y_of(v))
             color = QColor(self.color)
             if self.hover is not None and i != self.hover:
                 color.setAlpha(150)
@@ -184,12 +191,11 @@ class BacklogChart(_Chart):
             QToolTip.hideText()
             return
         d = self.days[i]
-        status = ("Overloaded" if d.backlog >= self.overload - 1e-6 else
-                  "Busy" if d.backlog >= self.busy - 1e-6 else "")
+        status = self.status_of(d)
         lines = [f"<b>{d.day:%a} {fmt_date(d.day)}</b>",
-                 f"Backlog at end of day: <b>{d.backlog:.2f}</b> {self.unit} {('— ' + status) if status else ''}",
-                 f"{self.arrived} {d.delivered:.2f} · {self.worked} {d.done:.2f}"]
-        if not d.is_lab_day:
+                 f"{self.label}: <b>{self.value(d):.2f}</b> {self.unit} {('— ' + status) if status else ''}",
+                 *self.details(d)]
+        if not self.is_open(d):
             lines.append(self.closed)
         QToolTip.showText(event.globalPosition().toPoint(), "<br>".join(lines), self)
 
@@ -199,10 +205,14 @@ class BacklogChart(_Chart):
 
 
 def writing_chart(parent=None) -> BacklogChart:
-    """Report-writing backlog: writer-days of reports waiting to be written."""
-    return BacklogChart(parent, unit="writer-days", color=WRITING, empty="No reports waiting to be written",
-                        arrived="Reports ready to write", worked="written",
-                        closed="Office closed (rest day or holiday)")
+    """Report-writing load: writer-days needed per office day by the reports in their writing period."""
+    status = {"OVERLOADED": "Overloaded (more than the writers can do)", "Busy": "Busy"}
+    return BacklogChart(
+        parent, unit="writer-days per day", color=WRITING, empty="No reports to write",
+        label="Writing load", value=lambda d: d.load, is_open=lambda d: d.is_office_day,
+        status=lambda d: status.get(d.status, ""),
+        details=lambda d: [f"{code}: {load:.2f}" for code, load in d.reports],
+        closed="Office closed (rest day or holiday)")
 
 
 # --- Gantt ------------------------------------------------------------------------------

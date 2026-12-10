@@ -30,6 +30,7 @@ from .common import (
     QT_DATE_FMT,
     STATUS_TINT,
     WRITING,
+    WRITING_LIGHT,
     Col,
     KpiTile,
     RowsModel,
@@ -107,12 +108,12 @@ class ProjectPage(QWidget):
 
         tiles = QHBoxLayout()
         self.t_field = KpiTile("Field work complete")
-        self.t_alone = KpiTile("Lab complete (lab alone)")
         self.t_shared = KpiTile("Lab complete (shared lab)")
+        self.t_margin = KpiTile("Margin")
+        self.t_wload = KpiTile("Writing load")
         self.t_ready = KpiTile("Report ready")
         self.t_report = KpiTile("Report deadline")
-        self.t_margin = KpiTile("Margin")
-        for t in (self.t_field, self.t_alone, self.t_shared, self.t_ready, self.t_report, self.t_margin):
+        for t in (self.t_field, self.t_shared, self.t_margin, self.t_wload, self.t_ready, self.t_report):
             tiles.addWidget(t)
         lay.addLayout(tiles)
 
@@ -208,7 +209,8 @@ class ProjectPage(QWidget):
             Col("Phase", lambda r: r[0]),
             Col("From", lambda r: r[1]),
             Col("To", lambda r: r[2]),
-            Col("Working days", lambda r: r[3], fmt=lambda v: "" if v is None else f"{v:.2f}"),
+            Col("Working days", lambda r: r[3],
+                fmt=lambda v: "" if v is None else str(v) if isinstance(v, int) else f"{v:.2f}"),
         ])
         self.phase_table = make_table(self.phase_model)
         lay.addWidget(self.phase_table)
@@ -310,28 +312,36 @@ class ProjectPage(QWidget):
 
         if est:
             f = est.field
-            self.t_field.set(fmt_date(f.field_complete), f"{f.field_complete:%A} · {f.total_field:.2f} working days")
-            self.t_alone.set(fmt_date(est.lab_complete), f"{est.lab_workload:.2f} lab-days of bench work")
+            self.t_field.set(fmt_date(f.field_complete), f"{f.field_complete:%a} · {f.total_field:.2f} working days")
             r = rec.report
             self.t_report.set(fmt_date(est.report_deadline),
                               f"{r.period_days} {'calendar' if r.mode == 'calendar' else 'working'} days after field")
         else:
-            for t in (self.t_field, self.t_alone, self.t_report):
+            for t in (self.t_field, self.t_report):
                 t.set("–")
         if load:
-            self.t_shared.set(fmt_date(load.lab_complete_shared), f"{signed(load.delay_days)} days vs lab alone")
-            self.t_margin.set(f"{load.margin_days} days", status_text(load.status), load.status)
+            self.t_shared.set(fmt_date(load.lab_complete_shared),
+                              f"alone {fmt_date(est.lab_complete)} · {signed(load.delay_days)} days")
+            self.t_shared.setToolTip(f"Lab alone (as if the lab had no other work): {fmt_date(est.lab_complete)}, "
+                                     f"{est.lab_workload:.2f} lab-days of bench work")
+            self.t_margin.set(f"{load.margin_days} days", f"for the report · {status_text(load.status)}", load.status)
+            self.t_margin.setToolTip("Report deadline − shared lab complete (calendar days)")
         else:
-            self.t_shared.set("–", "not in the lab queue" if rec.status == "Done" else "")
+            self.t_shared.set("–", f"lab alone {fmt_date(est.lab_complete)}" if est else "")
             self.t_margin.set("–")
         wr = self.app.result.report(rec.code)
         if wr:
-            self.t_ready.set(fmt_date(wr.report_ready), f"{wr.writer_days:g} writer-days · {status_text(wr.status)}",
+            per_day = "–" if wr.load is None else f"{wr.load:.2f}"
+            self.t_wload.set(per_day, f"writer-days a day · {status_text(wr.load_status)}", wr.load_status)
+            self.t_wload.setToolTip(f"{wr.writer_days:g} writer-days in {wr.period_days} office days, "
+                                    f"{fmt_date(wr.lab_complete)} to {fmt_date(wr.deadline)}")
+            self.t_ready.set(fmt_date(wr.report_ready), f"{wr.margin_days} days spare · {status_text(wr.status)}",
                              wr.status)
-            self.t_ready.setToolTip(f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)}, "
-                                    f"{wr.margin_days} days before the deadline")
+            self.t_ready.setToolTip(f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)} "
+                                    "(reports written one after another, first come first served)")
         else:
-            self.t_ready.set("–", "not in the lab queue" if rec.status == "Done" else "")
+            for t in (self.t_wload, self.t_ready):
+                t.set("–", "not in the lab queue" if rec.status == "Done" else "")
 
         # borehole table
         self.calc = {}
@@ -391,17 +401,23 @@ class ProjectPage(QWidget):
                                                  f"Demobilization<br>{f.demobilization_days:.2f} working days")]))
         wr = self.app.result.report(self.code)
         if wr:
-            rows.append(GRow("Report writing", [GBar(
-                wr.writing_start, wr.report_ready, WRITING,
-                f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)}<br>"
-                f"{wr.writer_days:g} writer-days, from the office day after the shared lab completes "
-                f"(or when the writers are free)<br>ready {wr.margin_days} days before the deadline — "
-                f"{status_text(wr.status)}")]))
+            per_day = "no office day left" if wr.load is None else f"{wr.load:.2f} writer-days a day"
+            rows.append(GRow("Report writing", [
+                GBar(wr.lab_complete, max(wr.deadline, wr.lab_complete), WRITING_LIGHT,
+                     f"Writing period {fmt_date(wr.lab_complete)} → {fmt_date(wr.deadline)}<br>{wr.writer_days:g} "
+                     f"writer-days in {wr.period_days} office days: {per_day} — {status_text(wr.load_status)}",
+                     lane=0),
+                GBar(wr.writing_start, wr.report_ready, WRITING,
+                     f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)}<br>"
+                     "reports written one after another, first come first served<br>"
+                     f"ready {wr.margin_days} days before the deadline — {status_text(wr.status)}", lane=1),
+            ]))
         rows.append(GRow("Report deadline", markers=[GMarker(est.report_deadline, INK,
                                                              f"Report deadline {fmt_date(est.report_deadline)}")],
                          bold=True))
         legend = [LegendItem(FIELD, "Drilling"), LegendItem(FIELD_LIGHT, "Other field work"),
-                  LegendItem(LAB, "Lab testing"), LegendItem(WRITING, "Report writing"),
+                  LegendItem(LAB, "Lab testing"), LegendItem(WRITING_LIGHT, "Writing period"),
+                  LegendItem(WRITING, "Report writing"),
                   LegendItem(INK, "Samples delivered", "triangle"),
                   LegendItem(INK, "Report deadline", "diamond")]
         self.gantt.set_rows(rows, legend, today)
@@ -417,6 +433,8 @@ class ProjectPage(QWidget):
             ("Samples to lab", est.first_delivered, max(b.delivered for b in est.boreholes), None),
             ("Lab testing (lab alone)", min(b.lab.lab_start for b in est.boreholes), est.lab_complete, None),
             ("Lab testing (shared lab)", None, shared_end, None),
+            ("Writing period (office days)", wr.lab_complete if wr else None, wr.deadline if wr else None,
+             wr.period_days if wr else None),
             (f"Report writing ({wr.writer_days:g} writer-days)" if wr else "Report writing",
              wr.writing_start if wr else None, wr.report_ready if wr else None, None),
             ("Report deadline", None, est.report_deadline, None),

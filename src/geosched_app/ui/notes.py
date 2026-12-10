@@ -27,11 +27,13 @@ PAGE_NOTES: dict[str, list[str]] = {
         "Delay = how much later the shared lab finishes than the lab would on its own.",
         "<b>Weekly lab load</b> = lab-days delivered in the week ÷ the lab's capacity that week. Over 100% "
         "means the backlog grows.",
-        "<b>Report writing</b>: a report can be started the office working day after the shared lab "
-        "finishes the project's last batch. It takes a fixed number of writer-days plus some per borehole "
-        "(Settings ▸ Report writing), and reports are written one after another, first come, first served. "
-        "The writing backlog (writer-days waiting) has its own ▲ Busy / ✕ OVERLOADED levels; <b>Report "
-        "ready</b> is compared with the deadline (✕ LATE after it, ▲ TIGHT if fewer than 2 days before).",
+        "<b>Report writing</b>: each report has a <b>writing period</b> from the day the shared lab finishes "
+        "the project's last batch to its report deadline, and a total work of fixed writer-days plus some "
+        "per borehole (Settings ▸ Report writing). <b>Writing load</b> = writer-days ÷ office days in the "
+        "period, added up for the reports being written on a day. One writer can do 1 writer-day a day: "
+        "more than the writers can do is ✕ OVERLOADED, from 80% of it ▲ Busy.",
+        "<b>Report ready</b>: the reports written one after another, first come, first served, from the "
+        "day the lab finishes; ✕ LATE if ready after the deadline, ▲ TIGHT if fewer than 2 days before.",
         "Hover over a bar for its dates. Double-click a project row to open it. A yellow <b>Check</b> box "
         "lists anything that needs a look, e.g. samples delivered on a day the lab is closed.",
         "Click a column heading to <b>sort</b> a table (again for the reverse order, a third time for "
@@ -67,8 +69,9 @@ PAGE_NOTES: dict[str, list[str]] = {
         "never change working-day totals.",
         "<b>Lab queue</b> settings are for the shared lab. Keep its Lab/Office days per week the same as "
         "the projects' setting.",
-        "<b>Report writing</b> settings: how many writers, and writer-days per report = fixed writer-days + "
-        "writer-days per borehole × boreholes. Writing uses the Lab/Office calendar.",
+        "<b>Report writing</b> settings: how many writers, writer-days per report (its total work) = fixed "
+        "writer-days + writer-days per borehole × boreholes, and the Busy / OVERLOADED levels of the writing "
+        "load as a share of what the writers can do. Writing uses the Lab/Office calendar.",
         "<b>Defaults for new projects</b>: each new project gets its own copy. Changing a default does not "
         "change existing projects; use <b>Reset to defaults…</b> on a project's Settings tab for that.",
         "The production and lab rates are starting values, not site data. Calibrate them from finished "
@@ -105,9 +108,11 @@ PAGE_NOTES: dict[str, list[str]] = {
         "The <b>report deadline</b> counts from field work complete: the report period in calendar days, "
         "plus one day for each Lab/Office holiday in between, moved to the next Lab/Office working day if "
         "it falls on a Sunday. (Or the report period in Lab/Office working days, if set.)",
-        "<b>Report writing</b> (green) starts the office working day after the shared lab completes the "
-        "last batch, or later if the writers are still on an earlier report, and ends when the report is "
-        "ready. Its writer-days and the number of writers are on the Settings page (Report writing).",
+        "<b>Writing period</b> (light green): from the day the shared lab completes the last batch to the "
+        "report deadline. <b>Writing load</b> = the report's writer-days ÷ the office days in it; above what "
+        "the writers can do (1 writer-day a day per writer) it is ✕ OVERLOADED.",
+        "<b>Report writing</b> (green): the report written at full speed from the day the lab completes, "
+        "or later if the writers are still on an earlier report, until it is ready.",
     ],
     "project.settings": [
         "This project's own copy of the settings, taken from the defaults (Settings page) when the project "
@@ -173,15 +178,16 @@ INPUT_NOTES: dict[str, str] = {
     "master.overload_backlog": "✕ OVERLOADED from this level; counted in Days at overload. Default 10 lab-days.",
     "master.tight_margin_days": "A project is ▲ TIGHT when its lab work finishes fewer than this many days "
                                 "before the report deadline. Default 7.",
-    "master.report_writers": "People writing reports at the same time; each office working day clears this "
-                             "many writer-days. Default 1.",
+    "master.report_writers": "People writing reports; together they can do this many writer-days each office "
+                             "working day. Default 1.",
     "master.report_base_days": "Writer-days every report needs whatever its size (set-up, text, review). "
                                "Placeholder 3; calibrate from finished reports.",
     "master.report_days_per_borehole": "Extra writer-days per borehole (logs, lab results, profiles). "
                                        "Placeholder 0.5: a 6-borehole report = 3 + 0.5 × 6 = 6 writer-days.",
-    "master.report_busy_backlog": "The writing backlog shows ▲ Busy from this level. Default 5 writer-days.",
-    "master.report_overload_backlog": "✕ OVERLOADED from this level; counted in Days at writing overload. "
-                                      "Default 10 writer-days.",
+    "master.report_busy_pct": "The writing load shows ▲ Busy from this share of what the writers can do. "
+                              "Default 80% (0.8 writer-days a day with 1 writer).",
+    "master.report_overload_pct": "✕ OVERLOADED above this share: more writing per day than the writers can do. "
+                                  "Default 100% (e.g. 6 writer-days in 3 office days = 200%).",
     "master.report_tight_days": "A report is ▲ TIGHT when it is ready fewer than this many days before its "
                                 "deadline, ✕ LATE when ready after it. Default 2.",
 }
@@ -350,14 +356,22 @@ Lab/Office holiday inside the period (extra days can take in more holidays). If 
 </ul>
 <p><i>Example A:</i> Sat 5 Dec 2026 + 30 days + 4 holidays (8, 25 and 30 Dec, 1 Jan) → Fri 8 Jan 2027.</p>
 
-<p><b>Report writing.</b> A report can be started the Lab/Office working day after the shared lab finishes
-the project's last batch. It needs <b>writer-days = fixed writer-days + writer-days per borehole ×
-boreholes</b>. Reports are written one after another, first come, first served (by lab completion; on
-the same day, the project higher in the Projects list first), by the number of writers set on the
-Settings page. <b>Report ready</b> is the last writing day; it is compared with the report deadline.
-<i>Example A with B and C:</i> shared lab complete Sat 19 Dec 2026; 6 boreholes → 3 + 0.5 × 6 = 6
-writer-days; writing from Mon 21 Dec 2026 → report ready Mon 28 Dec 2026 (25 Dec is a holiday), 11 days
-before the deadline.</p>
+<p><b>Report writing.</b> A report's total work is <b>writer-days = fixed writer-days + writer-days per
+borehole × boreholes</b>. Its <b>writing period</b> runs from the day the shared lab finishes the
+project's last batch to the report deadline (both days included, Lab/Office working days only).</p>
+<ul>
+<li><b>Writing load</b> = writer-days ÷ office days in the writing period: the writing needed each day.
+On each day the loads of all reports in their writing period are added up. The writers can do one
+writer-day a day each: more than that is <b>OVERLOADED</b> (e.g. 6 writer-days in 3 office days = 2.0 a
+day for 1 writer), from 80% of it <b>Busy</b>.</li>
+<li><b>Report ready</b>: the reports written one after another at full speed, first come, first served
+(by lab completion; on the same day, the project higher in the Projects list first), starting the day
+the lab finishes. It is compared with the report deadline.</li>
+</ul>
+<p><i>Example A with B and C:</i> shared lab complete Sat 19 Dec 2026, deadline Fri 8 Jan 2027: 15 office
+days. 6 boreholes → 3 + 0.5 × 6 = 6 writer-days → 6 ÷ 15 = 0.40 writer-days a day (OK). B's writing
+period (5 to 16 Jan) overlaps A's from 5 to 8 Jan: 0.40 + 0.50 = 0.90 a day (Busy). Written at full
+speed, A's report is ready Sat 26 Dec 2026, 13 days before the deadline.</p>
 
 <h3>4. Lab dashboard</h3>
 <ul>
@@ -369,10 +383,9 @@ lab-days to start with).</li>
 its backlog at the end of the week.</li>
 <li><b>Margin</b> = report deadline − shared lab complete. <b>LATE</b> below 0, <b>TIGHT</b> below the
 tight margin (7 days to start with), otherwise OK.</li>
-<li><b>Report writing</b>: the writing backlog works like the lab backlog in writer-days: each report's
-writer-days are added on its first possible writing day, and each office working day clears one
-writer-day per writer. Busy / OVERLOADED at 5 and 10 writer-days to start with. A report is LATE if it is
-ready after its deadline and TIGHT if ready fewer than 2 days before it.</li>
+<li><b>Report writing</b>: the daily writing load (writer-days needed per office day), OVERLOADED above
+what the writers can do and Busy from 80% of it, to start with. A report is LATE if it is ready after its
+deadline and TIGHT if ready fewer than 2 days before it.</li>
 </ul>
 
 <h3>5. Words used</h3>
@@ -382,7 +395,8 @@ ready after its deadline and TIGHT if ready fewer than 2 days before it.</li>
 <li><b>Batch / delivery</b>: all samples from one borehole, sent to the lab together.</li>
 <li><b>Bench time</b>: time a batch takes up the lab. <b>Test cycle time</b>: drying, soaking or curing
 after bench work; it delays results but uses no lab capacity.</li>
-<li><b>Writer-day</b>: one person's day of report writing.</li>
+<li><b>Writer-day</b>: one person's day of report writing. <b>Writing period</b>: from the day the shared
+lab completes a project's last batch to its report deadline.</li>
 <li><b>Done</b>: a finished project, kept but left out of the lab queue and dashboard.</li>
 </ul>
 

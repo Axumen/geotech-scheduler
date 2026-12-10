@@ -189,13 +189,13 @@ class MasterSettings(LabRates):
     busy_backlog: NonNegFloat = 5.0  # lab-days
     overload_backlog: NonNegFloat = 10.0  # lab-days
     tight_margin_days: int = 7  # calendar days
-    # Report writing (section 8): writer-days per report = base + per borehole x boreholes,
-    # written first come, first served from the day after the shared lab completes the last batch.
+    # Report writing (section 8): writer-days per report = base + per borehole x boreholes, written
+    # in the writing period from the day the shared lab completes the last batch to the deadline.
     report_writers: PosFloat = 1.0  # writer-days of capacity per Lab/Office working day
     report_base_days: NonNegFloat = 3.0  # writer-days per report
     report_days_per_borehole: NonNegFloat = 0.5  # writer-days per borehole
-    report_busy_backlog: NonNegFloat = 5.0  # writer-days
-    report_overload_backlog: NonNegFloat = 10.0  # writer-days
+    report_busy_pct: NonNegFloat = 0.8  # writing load Busy from this share of the writers' capacity
+    report_overload_pct: NonNegFloat = 1.0  # OVERLOADED above this share (1.0 = more than they can do)
     report_tight_days: NonNegInt = 2  # calendar days between report ready and deadline
     chart_start: dt.date | None = None
     exceptions: tuple[CalendarException, ...] = DEFAULT_EXCEPTIONS

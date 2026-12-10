@@ -38,7 +38,7 @@ from geosched.models import (
 
 from . import __version__
 
-SCHEMA_VERSION = 3  # data file format; history in MIGRATIONS below
+SCHEMA_VERSION = 4  # data file format; history in MIGRATIONS below
 BACKUP_DIR = "backups"
 KEEP_BACKUPS = 30  # newest automatic backups kept; labelled ones (e.g. before an upgrade) are never pruned
 Status = Literal["In progress", "Done"]
@@ -230,14 +230,30 @@ _REPORT_WRITING_V3 = {
 
 
 def _migrate_2_to_3(data: dict[str, Any]) -> dict[str, Any]:
-    """Format 3 (GeoSched 0.4.0) adds the Lab Master's report-writing settings (spec section 8)."""
+    """Format 3 (development builds of GeoSched 0.4.0) adds the Lab Master's report-writing settings."""
     master = data.setdefault("settings", {}).setdefault("master", {})
     for key, value in _REPORT_WRITING_V3.items():
         master.setdefault(key, value)
     return data
 
 
-MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {1: _migrate_1_to_2, 2: _migrate_2_to_3}
+def _migrate_3_to_4(data: dict[str, Any]) -> dict[str, Any]:
+    """Format 4 measures report-writing overload by the load in each writing period (writer-days per
+    day, as a share of the writers' capacity) instead of a writing backlog. Format 3 only existed in
+    development builds of 0.4.0."""
+    master = data.setdefault("settings", {}).setdefault("master", {})
+    master.pop("report_busy_backlog", None)
+    master.pop("report_overload_backlog", None)
+    master.setdefault("report_busy_pct", 0.8)
+    master.setdefault("report_overload_pct", 1.0)
+    return data
+
+
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    1: _migrate_1_to_2,
+    2: _migrate_2_to_3,
+    3: _migrate_3_to_4,
+}
 assert sorted(MIGRATIONS) == list(range(1, SCHEMA_VERSION)), "one migration per older format"
 
 
