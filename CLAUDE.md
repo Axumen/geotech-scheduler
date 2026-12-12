@@ -303,7 +303,7 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
 - **Phases**: 0 spec + real past projects with actual dates → 1 engine + golden tests (done) →
   2 desktop app: projects/boreholes, tracker, lab dashboard, Excel export (v0.2.0); versioned data
   file with backups (v0.3.0); icon, on-screen notes and user guide, sortable tables, report-writing
-  load (v0.4.0) →
+  load (v0.4.0); report-writing work on hand (v0.5.0) →
   3 actuals drive forecasts, import of existing drilling workbooks. Keep Excel in use until the app
   has been checked against the real workbooks and past projects.
 - Open decision (ask the user): whether actual dates override forecasts (and re-sort the lab queue).
@@ -348,7 +348,7 @@ Engine choices not yet confirmed by the user:
     Format 1 = v0.2.0, format 2 = v0.3.0 (added `saved_by`), format 3 = development builds of
     v0.4.0 only (report writing with a writer-days backlog; `report_days_per_borehole` is 0.75 in its
     sample file), format 4 = v0.4.0 (writing-load levels `report_busy_pct` / `report_overload_pct`
-    replace the backlog levels; `report_busy_pct` is 0.7 in its sample file).
+    replace the backlog levels; `report_busy_pct` is 0.7 in its sample file). v0.5.0 still writes format 4.
   - Any change to what is stored (new/renamed/removed field, changed meaning) bumps
     `SCHEMA_VERSION` in `workspace.py`, adds a migration `MIGRATIONS[n]` (raw JSON format n → n+1)
     and adds a sample file `tests/data/geosched-data-format<N>.json` written by that version.
@@ -384,11 +384,11 @@ Engine choices not yet confirmed by the user:
   (HTTP 403), so the user creates the release on GitHub (new tag, target branch) and CI attaches the exe.
   Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
 - Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
-- `__version__` is `0.5.0.dev0` on `desktop-app` (so files it writes say so; 0.4.0 released 10-Dec-26);
-  drop `.dev0` at release.
-- Branches: `main` = the last release (v0.4.0, 10-Dec-26). Work for the next version goes on
+- `__version__` is `0.5.0` (released 12-Dec-26). When work on the next version starts, set `0.6.0.dev0` on
+  `desktop-app` (so files it writes say so); drop `.dev0` at release.
+- Branches: `main` = the last release (v0.5.0, 12-Dec-26). Work for the next version goes on
   `desktop-app`, pushed with `[skip ci]` in the commit message: the user asked (09-Dec-26) not to build
-  the exe until they say so (12-Dec-26 they did: "build it and the exe", so that push went without it).
+  the exe until they say so (for 0.5.0 they did, 12-Dec-26: "build it and the exe").
   Bump the version and merge into `main` only when the next release is wanted.
 - Releasing (user request 10-Dec-26, "Build and create a release"): set the version, update
   "New in x.y.z" in `packaging/release-notes.md` (the release body), fast-forward `main` to `desktop-app`
@@ -414,7 +414,7 @@ Engine choices not yet confirmed by the user:
   writing `#00b894` on one row), Report ready on the Projects page, project-page tiles "Writing load" and
   "Report ready" (the lab-alone tile was folded into the shared-lab tile so the row fits the window),
   Settings ▸ Report writing, Excel sheets "Report writing" and "Writing load", data format 4.
-- 0.5.0 (in development; user request 12-Dec-26, mockups agreed first): **work on hand** (spec section 8).
+- v0.5.0 (user request 12-Dec-26, mockups agreed first; released 12-Dec-26): **work on hand** (spec section 8).
   Dashboard ▸ Report writing has three parts: "Work on hand" (tiles: work on hand today with when all is
   written, peak, writer-days short; `OnHandChart`: being written `#00b894` and waiting `#a6e6d4` stacked under
   the total line `#00785f`, "+N" when a report arrives, ◆ deadlines on the baseline, a red bar with "✕ N short"

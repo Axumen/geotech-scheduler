@@ -9,15 +9,17 @@
 - New to the app? Use **Help ▸ Add example projects** to see projects A, B and C from the spec.
 - `selftest.log` shows the checks this exe passed when it was built.
 
-**New in 0.4.0**
+**New in 0.5.0**
 
-- **Report writing**: each report's writing period runs from the day the shared lab finishes the
-  project's last batch to the report deadline. The dashboard shows the writing load (writer-days of work
-  needed a day, ✕ OVERLOADED when more than the writers can do), when each report will be ready, and the
-  reports at risk. Set writers and writer-days in **Settings ▸ Report writing**.
-- **Tables**: click a column heading to sort. Type a value and press **Enter** to save it and move to
-  the next row in the same column.
-- **Notes** at the top of every page and beside every setting, and **Help ▸ User guide** (F1).
-- New window and taskbar icon.
-- Data files from 0.2.0 and 0.3.0 open and are upgraded (a copy is kept in `backups` first). Once this
-  version has saved a file, GeoSched 0.3.0 can no longer open it.
+- **Work on hand** (Lab dashboard ▸ Report writing): a chart of the writer-days still to write each day,
+  with the reports written one at a time, first come, first served, at 1 writer-day per office day per
+  writer. A report is added the day its lab finishes and waits at its full writer-days until its turn.
+- Each report is checked against its deadline: a red bar shows the **writer-days short** (not written
+  by the deadline), and a **Check** strip under the chart shows the worst report on hand each day.
+  New tiles: work on hand today, peak work on hand, writer-days short.
+- The **Reports to write** table shows the shortfall in its Ready column (e.g. "✕ LATE · 6 short"),
+  and so does the project page's Report ready tile.
+- **Excel export**: a new **Work on hand** sheet, and a writer-days short column on **Report writing**.
+- The user guide explains the new chart, with a worked example.
+- Same data file format as 0.4.0: your file opens as before, and GeoSched 0.4.0 can still open it after
+  this version has saved it.
