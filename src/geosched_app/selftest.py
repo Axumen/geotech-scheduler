@@ -36,6 +36,8 @@ def _checks() -> list[tuple[str, object, object]]:
         ("A report ready (report writing)", r.report("GEO-26-101").report_ready, D(2026, 12, 26)),
         ("A writing load", round(r.report("GEO-26-101").load, 2), 0.4),
         ("Peak writing load", (round(r.master.writing_peak[0], 2), r.master.writing_peak[1]), (0.9, D(2027, 1, 5))),
+        ("Peak work on hand", r.master.on_hand_peak, (6.0, D(2026, 12, 19))),
+        ("Writer-days short", r.master.writer_days_short, 0.0),
     ]
 
 

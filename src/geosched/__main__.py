@@ -57,6 +57,10 @@ def main() -> None:
     wpeak, wday = m.writing_peak
     print(f"Writing {m.total_writer_days:.2f} writer-days; peak writing load {wpeak:.2f} writer-days/day on "
           f"{fd(wday)}; {m.writing_overload_days} days over {m.writing_overload:g} writer-days/day")
+    hpeak, hday = m.on_hand_peak
+    short = ", ".join(f"{w.code} {w.writer_days_short:g}" for w in m.writing if w.writer_days_short > 0)
+    print(f"Work on hand (1 writer-day per office day per writer): peak {hpeak:g} writer-days on {fd(hday)}; "
+          f"writer-days short at the deadlines: {m.writer_days_short:g}" + (f" ({short})" if short else ""))
     for warning in m.warnings:
         print("WARNING:", warning)
 

@@ -45,6 +45,7 @@ FIELD_LIGHT = "#9dc8f7"  # same hue, lighter step: mobilization, contingency, de
 LAB = "#f47230"  # categorical slot 2: lab
 WRITING = "#00b894"  # categorical slot 3: report writing
 WRITING_LIGHT = "#a6e6d4"  # same hue, lighter step: the writing period (lab complete to deadline)
+WRITING_DARK = "#00785f"  # same hue, darker step: the work-on-hand line
 INPUT_BG = "#fffbe6"  # inputs: blue text on light yellow, as in the workbooks
 INPUT_INK = "#1d4ed8"
 
@@ -659,6 +660,17 @@ def section_title(text: str) -> QLabel:
     return lab
 
 
+def sub_title(text: str) -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName("subTitle")
+    return lab
+
+
+def writer_days_text(v: float) -> str:
+    """Writer-days without trailing zeros: 6, 5.5, 3.33."""
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
 def hint(text: str) -> QLabel:
     lab = QLabel(text)
     lab.setObjectName("hint")
@@ -678,6 +690,7 @@ QLabel#kpiValue {{ font-size: 17pt; font-weight: 600; }}
 QLabel#kpiSub {{ color: {INK2}; font-size: 9pt; }}
 QLabel#pageTitle {{ font-size: 15pt; font-weight: 600; }}
 QLabel#sectionTitle {{ font-size: 11pt; font-weight: 600; margin-top: 6px; }}
+QLabel#subTitle {{ font-size: 10pt; font-weight: 600; margin-top: 4px; }}
 QLabel#hint {{ color: {INK2}; }}
 {NOTES_STYLE}
 QLabel#banner {{ background: {STATUS_TINT['LATE']}; border: 1px solid #f3b4b4; border-radius: 6px; padding: 8px; }}

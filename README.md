@@ -34,7 +34,7 @@ Every push to GitHub also builds the exe. It's attached to that run on the **Act
 
 | Page | What it's for |
 |---|---|
-| **Lab dashboard** | Backlog today, peak backlog, overload days, busiest week, report deadlines at risk; daily backlog chart, project Gantt, weekly load; **report writing**: daily writing-load chart (writer-days of work a day, from the day the lab finishes to the report deadline), overload days and when each report will be ready |
+| **Lab dashboard** | Backlog today, peak backlog, overload days, busiest week, report deadlines at risk; daily backlog chart, project Gantt, weekly load; **report writing**: daily writing-load chart (writer-days of work a day, from the day the lab finishes to the report deadline), overload days and when each report will be ready; **work on hand**: writer-days still to write each day with the reports written one at a time, red bars for writer-days not written by a deadline, and a daily check strip |
 | **Projects** | All projects; **New project**, duplicate, delete; set **Status = Done** to take a finished project out of the lab queue |
 | **Project page** | Boreholes (yellow cells are inputs), schedule Gantt and phases, the project's own settings, site-only calendar exceptions, milestones (actual vs calculated) |
 | **Lab queue** | Every delivery in the order the lab works on it |
@@ -50,7 +50,7 @@ replace its value; **Enter** saves it and moves to the next row in the same colu
 up, Esc cancels).
 
 **File ▸ Export results to Excel** writes the project, borehole, queue, weekly, daily-backlog,
-report-writing, writing-load and milestone tables to a workbook. **Help ▸ Add example projects** loads
+report-writing, writing-load, work-on-hand and milestone tables to a workbook. **Help ▸ Add example projects** loads
 examples A, B and C.
 
 ## Developers

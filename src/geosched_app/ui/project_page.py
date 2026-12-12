@@ -41,6 +41,7 @@ from .common import (
     make_table,
     parse_date,
     status_text,
+    writer_days_text,
     to_qdate,
     updated,
 )
@@ -335,8 +336,9 @@ class ProjectPage(QWidget):
             self.t_wload.set(per_day, f"writer-days a day · {status_text(wr.load_status)}", wr.load_status)
             self.t_wload.setToolTip(f"{wr.writer_days:g} writer-days in {wr.period_days} office days, "
                                     f"{fmt_date(wr.lab_complete)} to {fmt_date(wr.deadline)}")
-            self.t_ready.set(fmt_date(wr.report_ready), f"{wr.margin_days} days spare · {status_text(wr.status)}",
-                             wr.status)
+            spare = (f"{writer_days_text(wr.writer_days_short)} writer-days short" if wr.writer_days_short > 0
+                     else f"{wr.margin_days} days spare")
+            self.t_ready.set(fmt_date(wr.report_ready), f"{spare} · {status_text(wr.status)}", wr.status)
             self.t_ready.setToolTip(f"Report writing {fmt_date(wr.writing_start)} → {fmt_date(wr.report_ready)} "
                                     "(reports written one after another, first come first served)")
         else:

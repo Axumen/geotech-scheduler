@@ -107,16 +107,26 @@ def export_workbook(result: WorkspaceResult, path: str | Path) -> None:
     _sheet(wb, "Report writing", [
         "Order", "Project code", "Lab complete (shared lab)", "Report deadline", "Office days in writing period",
         "Boreholes", "Writer-days", "Writer-days per day", "Load status", "Writing start", "Report ready",
-        "Margin (days)", "Ready status",
+        "Margin (days)", "Ready status", "Writer-days short at the deadline",
     ], [[i + 1, w.code, w.lab_complete, w.deadline, w.period_days, w.n_boreholes, round(w.writer_days, 4),
          round(w.load, 4) if w.load is not None else None, w.load_status, w.writing_start, w.report_ready,
-         w.margin_days, w.status] for i, w in enumerate(m.writing)], status_col=(8, 12))
+         w.margin_days, w.status, round(w.writer_days_short, 4)] for i, w in enumerate(m.writing)],
+        status_col=(8, 12))
 
     _sheet(wb, "Writing load", [
         "Date", "Office day", "Writing load (writer-days per day)", "Reports in their writing period", "Status",
     ], [[d.day, "Yes" if d.is_office_day else "No", round(d.load, 4),
          ", ".join(f"{code} {load:.2f}" for code, load in d.reports), d.status]
         for d in m.writing_load], status_col=4)
+
+    _sheet(wb, "Work on hand", [
+        "Date", "Office day", "Work on hand at start of day (writer-days)", "Waiting to start (writer-days)",
+        "Work on hand at end of day (writer-days)", "New reports (writer-days)",
+        "Reports on hand at start of day (writer-days left, queue order)", "Check (worst report on hand)",
+    ], [[d.day, "Yes" if d.is_office_day else "No", round(d.on_hand, 4), round(d.waiting, 4), round(d.end, 4),
+         ", ".join(f"{code} {w:.2f}" for code, w in d.arrived),
+         ", ".join(f"{code} {left:.2f}" for code, left in d.start_left), d.status]
+        for d in m.writing_on_hand], status_col=7)
 
     _sheet(wb, "Milestones", ["Project code", "Milestone", "Calculated", "Actual", "Variance (days, + = late)"], [
         [r.code, MILESTONE_LABELS[r.milestone], r.calculated, r.actual, r.variance_days] for r in m.milestones

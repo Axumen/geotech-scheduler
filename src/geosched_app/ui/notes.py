@@ -34,6 +34,10 @@ PAGE_NOTES: dict[str, list[str]] = {
         "more than the writers can do is ✕ OVERLOADED, from 80% of it ▲ Busy.",
         "<b>Report ready</b>: the reports written one after another, first come, first served, from the "
         "day the lab finishes; ✕ LATE if ready after the deadline, ▲ TIGHT if fewer than 2 days before.",
+        "<b>Work on hand</b>: the writer-days still to write each day, with the reports written one at a "
+        "time in that order at 1 writer-day per office day per writer. A report is added the day its lab "
+        "finishes and waits at its full writer-days until its turn. ◆ = report deadline; a red bar = "
+        "writer-days not written by then. The <b>Check</b> strip shows the worst report on hand that day.",
         "Hover over a bar for its dates. Double-click a project row to open it. A yellow <b>Check</b> box "
         "lists anything that needs a look, e.g. samples delivered on a day the lab is closed.",
         "Click a column heading to <b>sort</b> a table (again for the reverse order, a third time for "
@@ -367,11 +371,20 @@ day for 1 writer), from 80% of it <b>Busy</b>.</li>
 <li><b>Report ready</b>: the reports written one after another at full speed, first come, first served
 (by lab completion; on the same day, the project higher in the Projects list first), starting the day
 the lab finishes. It is compared with the report deadline.</li>
+<li><b>Work on hand</b>: the writer-days still to write, day by day, with the reports written in that
+order at the writers' standard rate of 1 writer-day per office day per writer. A report adds its
+writer-days the day its lab finishes; until its writing starts it waits at its full amount. <b>Writer-days
+short</b> = the writer-days not written by the end of the deadline day (only a LATE report has any).</li>
 </ul>
 <p><i>Example A with B and C:</i> shared lab complete Sat 19 Dec 2026, deadline Fri 8 Jan 2027: 15 office
 days. 6 boreholes → 3 + 0.5 × 6 = 6 writer-days → 6 ÷ 15 = 0.40 writer-days a day (OK). B's writing
 period (5 to 16 Jan) overlaps A's from 5 to 8 Jan: 0.40 + 0.50 = 0.90 a day (Busy). Written at full
-speed, A's report is ready Sat 26 Dec 2026, 13 days before the deadline.</p>
+speed, A's report is ready Sat 26 Dec 2026, 13 days before the deadline. The most work on hand is
+6 writer-days, on Sat 19 Dec 2026 (A's report), and no report has to wait.</p>
+<p><i>The same with 2 writer-days per borehole:</i> A = 15, B = 13 and C = 15 writer-days. On Tue 5 Jan
+2027, 17 writer-days are on hand: 4 left of A, being written, and B's 13 waiting. A is finished at the
+end of Fri 8 Jan and B is written from Sat 9 Jan: ready Sat 23 Jan 2027, 6 writer-days short at its
+deadline Sat 16 Jan 2027 (LATE).</p>
 
 <h3>4. Lab dashboard</h3>
 <ul>
@@ -386,6 +399,10 @@ tight margin (7 days to start with), otherwise OK.</li>
 <li><b>Report writing</b>: the daily writing load (writer-days needed per office day), OVERLOADED above
 what the writers can do and Busy from 80% of it, to start with. A report is LATE if it is ready after its
 deadline and TIGHT if ready fewer than 2 days before it.</li>
+<li><b>Work on hand</b>: dark green line = writer-days still to write; green = the report being written,
+light green = reports waiting for their turn; +N = a report added the day its lab finishes. ◆ = a report
+deadline; a red bar = the writer-days not written by then. The <b>Check</b> strip under the chart shows the
+worst report on hand each day: LATE if one can't be written by its deadline.</li>
 </ul>
 
 <h3>5. Words used</h3>
@@ -397,6 +414,8 @@ deadline and TIGHT if ready fewer than 2 days before it.</li>
 after bench work; it delays results but uses no lab capacity.</li>
 <li><b>Writer-day</b>: one person's day of report writing. <b>Writing period</b>: from the day the shared
 lab completes a project's last batch to its report deadline.</li>
+<li><b>Work on hand</b>: writer-days of reports whose lab has finished but which are not yet written.
+<b>Writer-days short</b>: writer-days of a report still not written at the end of its deadline day.</li>
 <li><b>Done</b>: a finished project, kept but left out of the lab queue and dashboard.</li>
 </ul>
 

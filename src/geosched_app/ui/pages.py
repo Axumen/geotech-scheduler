@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from geosched import CalendarException
 
 from ..workspace import ProjectRecord
-from .charts import BacklogChart, GanttChart, GBar, GMarker, GRow, LegendItem, writing_chart
+from .charts import BacklogChart, GanttChart, GBar, GMarker, GRow, LegendItem, OnHandChart, writing_chart
 from .common import (
     FIELD,
     FIELD_SPECS,
@@ -52,6 +52,8 @@ from .common import (
     make_table,
     section_title,
     status_rank,
+    sub_title,
+    writer_days_text,
     status_text,
     to_qdate,
     from_qdate,
@@ -213,6 +215,22 @@ class DashboardPage(QWidget):
         lay.addWidget(self.weeks_table)
 
         lay.addWidget(section_title("Report writing"))
+        lay.addWidget(hint(
+            "Each report can be written from the day the shared lab finishes the project's last batch to its "
+            "report deadline (its writing period). Its work = writer-days (Settings ▸ Report writing)."))
+        lay.addWidget(sub_title("Work on hand"))
+        self.on_hand_hint = hint("")
+        lay.addWidget(self.on_hand_hint)
+        htiles = QHBoxLayout()
+        self.t_h_today = KpiTile("Work on hand today")
+        self.t_h_peak = KpiTile("Peak work on hand")
+        self.t_h_short = KpiTile("Writer-days short")
+        for t in (self.t_h_today, self.t_h_peak, self.t_h_short):
+            htiles.addWidget(t)
+        lay.addLayout(htiles)
+        self.on_hand_chart = OnHandChart()
+        lay.addWidget(self.on_hand_chart)
+        lay.addWidget(sub_title("Writing load per day"))
         self.writing_hint = hint("")
         lay.addWidget(self.writing_hint)
         wtiles = QHBoxLayout()
@@ -225,13 +243,14 @@ class DashboardPage(QWidget):
         lay.addLayout(wtiles)
         self.writing = writing_chart()
         lay.addWidget(self.writing)
+        lay.addWidget(sub_title("Reports to write"))
         self.writing_model = RowsModel([
             Col("Project", lambda w: w.code),
             Col("Lab done", lambda w: w.lab_complete,
                 tip="Shared lab complete (the project's last batch): the writing period starts this day"),
             Col("Deadline", lambda w: w.deadline, tip="Report deadline: the writing period ends this day"),
-            Col("Office days", lambda w: w.period_days,
-                tip="Office working days in the writing period (lab complete to deadline, both included)"),
+            Col("Days", lambda w: w.period_days,
+                tip="Office days in the writing period (lab done to deadline, both included)"),
             Col("Writer-days", lambda w: w.writer_days, fmt=lambda v: f"{v:g}",
                 tip="Total work: fixed writer-days per report + writer-days per borehole × boreholes"),
             Col("Per day", lambda w: w.load, fmt=lambda v: "no days left" if v is None else f"{v:.2f}",
@@ -246,8 +265,10 @@ class DashboardPage(QWidget):
             Col("Report ready", lambda w: w.report_ready),
             Col("Margin", lambda w: w.margin_days, fmt=lambda v: f"{v} days",
                 tip="Report deadline − report ready (calendar days)"),
-            Col("Ready", lambda w: w.status, fmt=status_text, tint=lambda w: STATUS_TINT.get(w.status),
-                sort_key=status_rank, tip="Report ready vs deadline: ✕ LATE after it, ▲ TIGHT if just before"),
+            Col("Ready", lambda w: w, fmt=ready_text, tint=lambda w: STATUS_TINT.get(w.status),
+                sort_key=lambda w: (status_rank(w.status), w.writer_days_short),
+                tip="Report ready vs deadline: ✕ LATE after it, with the writer-days not written by then "
+                    "(short); ▲ TIGHT if just before"),
         ])
         self.writing_table = make_table(self.writing_model, stretch_last=True)
         self.writing_table.doubleClicked.connect(
@@ -296,13 +317,19 @@ class DashboardPage(QWidget):
         m = self.app.result.master
         s = self.app.ws.settings.master
         writers = f"{s.report_writers:g} writer{'s' if s.report_writers != 1 else ''}"
+        rate = f"{s.report_writers:g} writer-day{'s' if s.report_writers != 1 else ''}"
+        self.on_hand_hint.setText(
+            f"Writer-days still to write, with the reports written one at a time, first come first served: "
+            f"{writers} take{'s' if s.report_writers == 1 else ''} off {rate} each office day. A report adds its "
+            "writer-days the day the lab finishes; until its writing starts it waits at its full amount (light "
+            "green). ◆ = report deadline; a red bar = writer-days not written by then. The Check strip shows the "
+            "worst report on hand each day.")
         self.writing_hint.setText(
-            "Writing load = writer-days needed per office day, if each report is spread evenly over its "
-            "writing period (from the day the shared lab completes the project's last batch to the report "
-            f"deadline), added up for the reports being written that day. {writers} can do "
-            f"{s.report_writers:g} writer-day{'s' if s.report_writers != 1 else ''} a day: above "
-            f"{m.writing_overload:g} is ✕ OVERLOADED, from {m.writing_busy:g} ▲ Busy. Report ready = the reports "
-            "written one after another, first come first served. Shaded days: office closed.")
+            "Writing load = writer-days needed per office day if each report is spread evenly over its "
+            f"writing period, added up for the reports being written that day. {writers} can do {rate} a day: "
+            f"above {m.writing_overload:g} is ✕ OVERLOADED, from {m.writing_busy:g} ▲ Busy. Shaded days: office "
+            "closed.")
+        self._refresh_on_hand(today)
         day = next((d for d in m.writing_load if d.day == today), None)
         if day is None:
             self.t_w_today.set("–", "today is outside the period")
@@ -323,6 +350,38 @@ class DashboardPage(QWidget):
         self.writing.set_data(m.writing_load, m.writing_busy, m.writing_overload, today)
         self.writing_model.set_rows(m.writing)
         fit_height(self.writing_table)
+
+    def _refresh_on_hand(self, today: dt.date) -> None:
+        m = self.app.result.master
+        day = m.on_hand(today)
+        if day is None:
+            self.t_h_today.set("–", "today is outside the period")
+        elif day.on_hand <= 0:
+            self.t_h_today.set("0", "writer-days · nothing to write")
+        else:
+            done = max(m.report(c).report_ready for c in day.reports)
+            self.t_h_today.set(writer_days_text(day.on_hand),
+                               f"writer-days · all written {fmt_date(done)} · {status_text(day.status)}", day.status)
+        peak, peak_day = m.on_hand_peak
+        self.t_h_peak.set(writer_days_text(peak) if peak_day else "–",
+                          f"writer-days on {fmt_date(peak_day)}" if peak_day else "")
+        short = [w for w in m.writing if w.writer_days_short > 0]
+        if short:
+            names = ", ".join(f"{w.code} {writer_days_text(w.writer_days_short)}" for w in short[:2])
+            more = f" +{len(short) - 2} more" if len(short) > 2 else ""
+            self.t_h_short.set(writer_days_text(m.writer_days_short), f"✕ {names}{more}", "LATE")
+        else:
+            self.t_h_short.set("0", "✓ every report written by its deadline" if m.writing else "",
+                               "OK" if m.writing else None)
+        self.t_h_short.setToolTip("Writer-days not written by the reports' deadlines, with the reports written "
+                                  "one at a time at the writers' standard rate")
+        self.on_hand_chart.set_data(m.writing_on_hand, m.writing, today)
+
+
+def ready_text(w) -> str:
+    """Ready status of a report, with the writer-days not written by its deadline when LATE."""
+    short = f" · {writer_days_text(w.writer_days_short)} short" if w.writer_days_short > 0 else ""
+    return status_text(w.status) + short
 
 
 # --- Projects ---------------------------------------------------------------------------

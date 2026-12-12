@@ -161,6 +161,22 @@ workload (lab-days) = nSPT * pct_SPT_tested / out_SPT + nUD / out_UD + n_rock / 
   writing start = `OfficeDate(INT(start)+1)`; report ready = `OfficeDate(MAX(ROUNDUP(finish), INT(start)+1))`.
 - `margin = report_deadline - report_ready` (calendar days); `LATE` if < 0, `TIGHT` if < `report_tight_days`
   (default 2, confirmed 10-Dec-26), else `OK`.
+- **Work on hand** (user request 12-Dec-26: a "theoretical line" of the cumulative writing load and what is
+  taken off it each day; a report is only taken off once its writing starts, until then it is extra load):
+  the Report-ready queue above, followed through time. One report is written at a time, in queue order, at
+  the writers' standard rate of **1 writer-day per office day per writer** (user decisions 12-Dec-26; the rate
+  is fixed, not a setting). At office-day index `t` a report whose shared lab has completed (from the start
+  of that day) has `left = writer_days - report_writers * CLAMP(t - start, 0, writer_days / report_writers)`;
+  on hand = Σ left; *waiting* = the part of reports with `t < start` (full writer-days). Per calendar day:
+  on hand at the start (the day's new reports included) and at the end; flat on closed days; a report that
+  starts exactly at a day boundary still counts as waiting until that office day begins.
+- **Writer-days short** of a report = writer-days not written by the end of its deadline day:
+  `MIN(writer_days, report_writers * (finish - office_days_through(deadline)))` if
+  `ROUND(finish,6) > office_days_through(deadline)`, else 0. It is > 0 exactly when the report is `LATE`.
+- **Daily check** (user asked for a proposal 12-Dec-26; chosen instead of a fixed writer-days level because
+  what matters is whether each report can be written by its deadline): the worst ready status
+  (`LATE` > `TIGHT` > `OK`) of the reports on hand at the start of the day; blank if none. It turns `LATE`
+  the day the lab finishes a report that cannot be written by its deadline.
 
 ### LabExport columns (A–N)
 Project code (falls back to project name if blank or `[Job No.]`), Project name, Field work complete,
@@ -208,6 +224,9 @@ each year's proclamation; special non-working days are added by hand.
   completes the last batch; writer-days (fixed + per borehole) are the report's total work, spread over the
   office days to the deadline (the deadline day included); overloaded when that needs more writer-days a day than the writers can do;
   1 writer (user answers 10-Dec-26).
+- Report writing also shows the **work on hand** (section 8): reports written one at a time at 1 writer-day per
+  office day per writer; a report waits at its full writer-days until its turn; checked against each deadline
+  (writer-days short), not against a fixed writer-days level (user answers 12-Dec-26).
 - No cost estimation.
 
 ## Golden test cases (current defaults)
@@ -257,6 +276,11 @@ Lab Master with A+B+C (6-day lab, factor 1.0):
   5–13 Feb (C); peak 0.90 on 5 Jan 2027; 0 overload days. With 2 writer-days per borehole: A 15 writer-days
   in 15 days = 1.00 Busy, ready 8 Jan (TIGHT); B 13 in 11 = 1.18 and C 15 in 8 = 1.875 OVERLOADED (both
   LATE); peak 2.18 on 5 Jan; 19 overload days.
+- Work on hand (section 8): A alone 6 → 0 from Thu 17 to Wed 23 Dec 2026, flat on Sun 20 Dec. A+B+C: peak 6
+  writer-days on 19 Dec 2026, nothing waits, 0 writer-days short; B's last 0.5 is written in the first half of
+  Mon 11 Jan. With 2 writer-days per borehole: on Tue 5 Jan 17 on hand (A 4 left being written + B 13
+  waiting); A done at the end of Fri 8 Jan, B written from Sat 9 Jan; peak 17 on 5 Jan; writer-days short
+  B 6 and C 7 (13 in all); check TIGHT 19 Dec–4 Jan, LATE 5–23 Jan and 5–22 Feb 2027.
 
 ## Planned program
 
@@ -360,11 +384,12 @@ Engine choices not yet confirmed by the user:
   (HTTP 403), so the user creates the release on GitHub (new tag, target branch) and CI attaches the exe.
   Locally (Linux) `python packaging/build.py` builds `dist/GeoSched` for checking the packaging.
 - Qt tests run offscreen (`QT_QPA_PLATFORM=offscreen`); a Linux container needs `libegl1` etc.
-- `__version__` is `0.4.0` (released 10-Dec-26). When work on the next version starts, set `0.5.0.dev0` on
-  `desktop-app` (so files it writes say so); drop `.dev0` at release.
+- `__version__` is `0.5.0.dev0` on `desktop-app` (so files it writes say so; 0.4.0 released 10-Dec-26);
+  drop `.dev0` at release.
 - Branches: `main` = the last release (v0.4.0, 10-Dec-26). Work for the next version goes on
   `desktop-app`, pushed with `[skip ci]` in the commit message: the user asked (09-Dec-26) not to build
-  the exe until they say so. Bump the version and merge into `main` only when the next release is wanted.
+  the exe until they say so (12-Dec-26 they did: "build it and the exe", so that push went without it).
+  Bump the version and merge into `main` only when the next release is wanted.
 - Releasing (user request 10-Dec-26, "Build and create a release"): set the version, update
   "New in x.y.z" in `packaging/release-notes.md` (the release body), fast-forward `main` to `desktop-app`
   and push both without `[skip ci]` (CI builds the exe), then create the release `vX.Y.Z` on `main`;
@@ -389,6 +414,15 @@ Engine choices not yet confirmed by the user:
   writing `#00b894` on one row), Report ready on the Projects page, project-page tiles "Writing load" and
   "Report ready" (the lab-alone tile was folded into the shared-lab tile so the row fits the window),
   Settings ▸ Report writing, Excel sheets "Report writing" and "Writing load", data format 4.
+- 0.5.0 (in development; user request 12-Dec-26, mockups agreed first): **work on hand** (spec section 8).
+  Dashboard ▸ Report writing has three parts: "Work on hand" (tiles: work on hand today with when all is
+  written, peak, writer-days short; `OnHandChart`: being written `#00b894` and waiting `#a6e6d4` stacked under
+  the total line `#00785f`, "+N" when a report arrives, ◆ deadlines on the baseline, a red bar with "✕ N short"
+  for writer-days not written by a deadline, a "Check" status strip, hover tooltip per day), "Writing load
+  per day" (unchanged) and "Reports to write" (table; "Office days" is now "Days" and the Ready column reads
+  e.g. "✕ LATE · 6 short" so the table fits 1360 px). Project page Report ready tile: "N writer-days short ·
+  ✕ LATE" when short. Excel: "Writer-days short at the deadline" column (last) on "Report writing" and a
+  "Work on hand" sheet. No stored settings were added (data format 4 unchanged, so 0.4.0 opens the files).
 
 ## Excel implementation notes (if editing the workbooks)
 

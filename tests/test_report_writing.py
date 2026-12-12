@@ -1,5 +1,5 @@
-"""Report writing (spec section 8): writer-days, writing period load, daily writing load and the
-first-come-first-served writing queue."""
+"""Report writing (spec section 8): writer-days, writing period load, daily writing load, the
+first-come-first-served writing queue and the writer-days on hand."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from geosched import (
 from geosched.examples import example_a
 from geosched.models import DEFAULT_EXCEPTIONS
 from geosched.status import load_status
-from geosched.writing import daily_writing_load, load_levels, period_days
+from geosched.writing import daily_writing_load, load_levels, period_days, work_on_hand
 
 
 def office(start=D(14, "Dec", 2026), days_per_week=6):
@@ -198,3 +198,124 @@ def test_lab_golden_values_unchanged(abc_rows):
     m = run_lab_master(abc_rows)
     assert {d.capacity for d in m.backlog} == {0.0, 1.0}
     assert round(m.peak_backlog[0], 2) == 14.45
+
+
+# --- work on hand (user request 12-Dec-26) ----------------------------------------------------------------
+def by_day(m):
+    return {d.day: d for d in m.writing_on_hand}
+
+
+def test_work_on_hand_example_a_alone_goes_down_1_writer_day_per_office_day():
+    m = run_lab_master(estimate_project(example_a()).lab_export())
+    days = by_day(m)
+    # A's 6 writer-days arrive Thu 17 Dec (lab complete); closed Sun 20 Dec: no writing, the line stays flat
+    assert [(d.day.day, d.on_hand, d.end) for d in m.writing_on_hand if d.on_hand or d.end] == [
+        (17, 6, 5), (18, 5, 4), (19, 4, 3), (20, 3, 3), (21, 3, 2), (22, 2, 1), (23, 1, 0)]
+    assert days[D(17, "Dec", 2026)].arrived == (("GEO-26-101", 6.0),)
+    assert days[D(20, "Dec", 2026)].points == ((0.0, 3.0, 0.0), (1.0, 3.0, 0.0))
+    assert days[D(23, "Dec", 2026)].status == "OK" and days[D(24, "Dec", 2026)].status == ""
+    assert [d.day for d in m.writing_on_hand] == [d.day for d in m.writing_load]
+
+
+def test_work_on_hand_abc_defaults_nothing_waits(master):
+    assert master.on_hand_peak == (6.0, D(19, "Dec", 2026))  # A; C also reaches 6 on 5 Feb
+    assert all(d.waiting == 0 for d in master.writing_on_hand)
+    assert master.writer_days_short == 0 and {w.writer_days_short for w in master.writing} == {0.0}
+    # B's 5.5 writer-days run out half way through Mon 11 Jan
+    assert master.on_hand(D(11, "Jan", 2027)).points == ((0.0, 0.5, 0.0), (0.5, 0.0, 0.0), (1.0, 0.0, 0.0))
+    assert {d.status for d in master.writing_on_hand} == {"", "OK"}
+
+
+@pytest.fixture(scope="module")
+def overlap(abc_rows):  # 2 writer-days per borehole: B arrives while A is still being written
+    return run_lab_master(abc_rows, settings=MasterSettings(report_days_per_borehole=2))
+
+
+def test_work_on_hand_a_report_waits_at_its_full_writer_days_until_its_turn(overlap):
+    days = by_day(overlap)
+    jan5 = days[D(5, "Jan", 2027)]
+    assert (jan5.on_hand, jan5.waiting, jan5.end) == (17, 13, 16)  # A 4 left + B 13 waiting
+    assert jan5.start_left == (("GEO-26-101", 4.0), ("GEO-26-102", 13.0)) and jan5.reports[0] == "GEO-26-101"
+    assert jan5.arrived == (("GEO-26-102", 13.0),)
+    jan8 = days[D(8, "Jan", 2027)]
+    assert (jan8.on_hand, jan8.end, jan8.end_left) == (14, 13, (("GEO-26-102", 13.0),))
+    assert jan8.points[-1] == (1.0, 13.0, 13.0)  # A done at the end of the day; B still waiting
+    jan9 = days[D(9, "Jan", 2027)]
+    assert (jan9.on_hand, jan9.waiting, jan9.end) == (13, 0, 12)  # B written from Sat 9 Jan
+    assert overlap.on_hand_peak == (17.0, D(5, "Jan", 2027))
+
+
+def test_writer_days_short_is_the_work_left_at_the_end_of_the_deadline_day(overlap):
+    assert [(w.code, w.status, w.writer_days_short) for w in overlap.writing] == [
+        ("GEO-26-101", "TIGHT", 0.0), ("GEO-26-102", "LATE", 6.0), ("GEO-26-103", "LATE", 7.0)]
+    assert overlap.writer_days_short == 13
+    days = by_day(overlap)
+    assert days[D(16, "Jan", 2027)].end_left == (("GEO-26-102", 6.0),)
+    assert days[D(13, "Feb", 2027)].end_left == (("GEO-26-103", 7.0),)
+
+
+def test_work_on_hand_check_is_the_worst_status_of_the_reports_on_hand(overlap):
+    runs, prev = [], None
+    for d in overlap.writing_on_hand:
+        if d.status != prev:
+            runs.append((d.day, d.status))
+            prev = d.status
+    assert runs == [
+        (D(23, "Nov", 2026), ""),
+        (D(19, "Dec", 2026), "TIGHT"),  # A alone on hand: ready on its deadline day
+        (D(5, "Jan", 2027), "LATE"),  # B arrives behind A: known 11 days before B's deadline
+        (D(24, "Jan", 2027), ""),  # B written on Sat 23 Jan
+        (D(5, "Feb", 2027), "LATE"),
+        (D(23, "Feb", 2027), ""),
+    ]
+
+
+@pytest.mark.parametrize("per_bh", [0.5, 1.0, 1.5, 2.0, 3.0])
+@pytest.mark.parametrize("writers", [1.0, 2.0, 3.0])
+def test_writer_days_short_only_and_always_for_late_reports(abc_rows, per_bh, writers):
+    m = run_lab_master(abc_rows, settings=MasterSettings(report_days_per_borehole=per_bh, report_writers=writers))
+    for w in m.writing:
+        assert (w.writer_days_short > 0) == (w.status == "LATE"), w
+        assert 0 <= w.writer_days_short <= w.writer_days
+
+
+def test_work_on_hand_switches_report_part_way_through_a_day():
+    cal = office()  # Mon 14 Dec 2026, 6-day week
+    rows = run_writing_queue([
+        ReportJob("P0", D(14, "Dec", 2026), 5, D(31, "Dec", 2026)),  # 5.5 writer-days: done half way through Sat 19
+        ReportJob("P1", D(15, "Dec", 2026), 6, D(23, "Dec", 2026)),  # 6 writer-days, waits until then
+    ], MasterSettings(), cal)
+    days = {d.day: d for d in work_on_hand(rows, cal, D(14, "Dec", 2026), D(27, "Dec", 2026), 1.0)}
+    assert days[D(15, "Dec", 2026)].on_hand == 10.5 and days[D(15, "Dec", 2026)].waiting == 6
+    assert days[D(19, "Dec", 2026)].points == (
+        (0.0, 6.5, 6.0), (0.5, 6.0, 6.0), (0.5, 6.0, 0.0), (1.0, 5.5, 0.0))
+    assert days[D(20, "Dec", 2026)].points == ((0.0, 5.5, 0.0), (1.0, 5.5, 0.0))  # Sunday: flat
+    # P1 ready Mon 28 Dec (11.5 office days), due Wed 23 Dec: 2.5 writer-days not written by then
+    assert (rows[1].report_ready, rows[1].status, rows[1].writer_days_short) == (D(28, "Dec", 2026), "LATE", 2.5)
+    assert days[D(23, "Dec", 2026)].end_left == (("P1", 2.5),)
+
+
+def test_work_on_hand_a_report_starting_after_a_closed_day_waits_through_it():
+    cal = office()
+    rows = run_writing_queue([
+        ReportJob("P0", D(14, "Dec", 2026), 6, D(31, "Dec", 2026)),  # 6 writer-days: Mon 14 - Sat 19 Dec
+        ReportJob("P1", D(16, "Dec", 2026), 2, D(31, "Dec", 2026)),  # 4 writer-days: from Mon 21 Dec
+    ], MasterSettings(), cal)
+    days = {d.day: d for d in work_on_hand(rows, cal, D(14, "Dec", 2026), D(27, "Dec", 2026), 1.0)}
+    assert (days[D(19, "Dec", 2026)].end, days[D(19, "Dec", 2026)].points[-1]) == (4.0, (1.0, 4.0, 4.0))
+    assert (days[D(20, "Dec", 2026)].on_hand, days[D(20, "Dec", 2026)].waiting) == (4.0, 4.0)
+    assert (days[D(21, "Dec", 2026)].on_hand, days[D(21, "Dec", 2026)].waiting) == (4.0, 0.0)
+    assert [days[D(n, "Dec", 2026)].status for n in (14, 24, 25)] == ["OK", "OK", ""]
+
+
+def test_work_on_hand_two_writers_take_off_2_writer_days_a_day(abc_rows):
+    m = run_lab_master(abc_rows, settings=MasterSettings(report_days_per_borehole=2, report_writers=2))
+    dec19 = m.on_hand(D(19, "Dec", 2026))
+    assert (dec19.on_hand, dec19.end) == (15, 13)
+    assert m.writer_days_short == 0
+
+
+def test_done_projects_are_left_out_of_work_on_hand(abc_rows):
+    m = run_lab_master(abc_rows, tracker=[TrackerEntry(code="GEO-26-101", status="Done")])
+    assert all("GEO-26-101" not in d.reports for d in m.writing_on_hand)
+    assert m.on_hand(D(19, "Dec", 2026)).on_hand == 0

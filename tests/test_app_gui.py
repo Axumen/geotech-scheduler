@@ -199,6 +199,12 @@ def test_excel_export(win, tmp_path):
         ("GEO-26-103", 8, 0.75, "OK", D(11, "Feb", 2027), "OK")]
     load = {r[0].date(): r for r in wb["Writing load"].iter_rows(min_row=2, values_only=True)}
     assert load[D(5, "Jan", 2027)][2:] == (0.9, "GEO-26-101 0.40, GEO-26-102 0.50", "Busy")
+    assert [r[13] for r in writing] == [0, 0, 0]
+    hand = {r[0].date(): r for r in wb["Work on hand"].iter_rows(min_row=2, values_only=True)}
+    assert len(hand) == len(win.result.master.writing_on_hand)
+    assert hand[D(19, "Dec", 2026)][1:] == ("Yes", 6, 0, 5, "GEO-26-101 6.00", "GEO-26-101 6.00", "OK")
+    assert hand[D(20, "Dec", 2026)][1:5] == ("No", 5, 0, 5)
+    assert hand[D(7, "Dec", 2026)][2:] == (0, 0, 0, None, None, None)
 
 
 def test_window_has_the_app_icon(win, qapp):
@@ -260,6 +266,13 @@ def test_user_guide_opens_and_its_worked_examples_match_the_engine(win):
     assert f"{w.margin_days} days before the deadline" in flat
     peak, _day = win.result.master.writing_peak
     assert f"= {peak:.2f} a day (Busy)" in flat
+    on_hand, day = win.result.master.on_hand_peak
+    assert f"The most work on hand is {on_hand:g} writer-days, on {long_date(day)}" in flat
+    assert win.result.master.writer_days_short == 0 and "no report has to wait" in flat
+
+
+def long_date(d) -> str:
+    return d.strftime("%a %d %b %Y").replace(" 0", " ")
 
 
 # --- sorting, Enter moves down, report writing --------------------------------------------
@@ -429,7 +442,7 @@ def test_report_writing_on_the_dashboard_and_project_page(win):
     dash = win.dashboard
     assert column(dash.writing_model, "Project") == ["GEO-26-101", "GEO-26-102", "GEO-26-103"]
     assert column(dash.writing_model, "Lab done") == column(dash.writing_model, "Start")
-    assert column(dash.writing_model, "Office days") == ["15", "11", "8"]
+    assert column(dash.writing_model, "Days") == ["15", "11", "8"]
     assert column(dash.writing_model, "Per day") == ["0.40", "0.50", "0.75"]
     assert column(dash.writing_model, "Load") == ["✓ OK"] * 3
     assert column(dash.writing_model, "Report ready") == ["26-Dec-26", "11-Jan-27", "11-Feb-27"]
@@ -438,6 +451,21 @@ def test_report_writing_on_the_dashboard_and_project_page(win):
     assert dash.t_w_over.value.text() == "0" and dash.t_w_risk.value.text() == "0"
     assert dash.writing.days and dash.writing.unit == "writer-days per day"
     assert (dash.writing.busy, dash.writing.overload) == (0.8, 1.0)
+    # work on hand: nothing on 7 Dec (A's lab finishes 19 Dec), peak 6 on 19 Dec, nothing short
+    assert dash.t_h_today.value.text() == "0" and "nothing to write" in dash.t_h_today.sub.text()
+    assert dash.t_h_peak.value.text() == "6" and dash.t_h_peak.sub.text() == "writer-days on 19-Dec-26"
+    assert dash.t_h_short.value.text() == "0" and "every report written" in dash.t_h_short.sub.text()
+    chart = dash.on_hand_chart
+    assert [d.day for d in chart.days] == [d.day for d in win.result.master.writing_on_hand] and chart.days
+    i = next(i for i, d in enumerate(chart.days) if d.day == D(19, "Dec", 2026))
+    tip = chart.tooltip(i)
+    assert "<b>6</b> writer-days at the start" in tip and "New: GEO-26-101 +6" in tip
+    assert "Being written: GEO-26-101 (6 left)" in tip and "Check: ✓ OK" in tip
+    win._today_override = D(21, "Dec", 2026)
+    win.changed()
+    assert dash.t_h_today.value.text() == "5"  # at the start of Mon 21 Dec: 1 written on Sat 19, Sun closed
+    assert dash.t_h_today.sub.text() == "writer-days · all written 26-Dec-26 · ✓ OK"
+    assert not dash.grab().isNull()
     win.open_project("GEO-26-101")
     page = win.project_page
     assert page.t_ready.value.text() == "26-Dec-26" and page.t_wload.value.text() == "0.40"
@@ -472,3 +500,44 @@ def test_report_writing_settings_drive_the_writing_queue(win):
     assert win.result.report("GEO-26-103").load_status == "OVERLOADED"  # 15 in 8 days = 1.875
     win.show_page(0)
     assert win.dashboard.t_w_over.value.text() == str(win.result.master.writing_overload_days) != "0"
+
+
+def test_work_on_hand_shows_the_writer_days_short(win):
+    form = win.settings_page.writing_form
+    win.show_page(3)
+    form.editors["report_days_per_borehole"].setValue(2.0)  # A 15, B 13, C 15 writer-days
+    win.show_page(0)
+    dash = win.dashboard
+    assert dash.t_h_peak.value.text() == "17" and dash.t_h_peak.sub.text() == "writer-days on 05-Jan-27"
+    assert dash.t_h_short.value.text() == "13"
+    assert dash.t_h_short.sub.text() == "✕ GEO-26-102 6, GEO-26-103 7"
+    assert column(dash.writing_model, "Ready") == ["▲ TIGHT", "✕ LATE · 6 short", "✕ LATE · 7 short"]
+    chart = dash.on_hand_chart
+    assert [(r.code, s) for _i, r, _b, s in chart._shortfalls()] == [("GEO-26-102", 6), ("GEO-26-103", 7)]
+    i = next(i for i, d in enumerate(chart.days) if d.day == D(5, "Jan", 2027))
+    tip = chart.tooltip(i)
+    assert "Being written: GEO-26-101 (4 left)" in tip and "Waiting: GEO-26-102 13" in tip
+    assert "Check: ✕ LATE (GEO-26-102 can't be written by the deadline)" in tip
+    i = next(i for i, d in enumerate(chart.days) if d.day == D(16, "Jan", 2027))
+    assert "Deadline GEO-26-102: ✕ 6 writer-days not written (ready 23-Jan-27)" in chart.tooltip(i)
+    win._today_override = D(5, "Jan", 2027)
+    win.changed()
+    assert dash.t_h_today.value.text() == "17"
+    assert dash.t_h_today.sub.text() == "writer-days · all written 23-Jan-27 · ✕ LATE"
+    assert not dash.grab().isNull()
+    win.open_project("GEO-26-102")
+    assert win.project_page.t_ready.sub.text() == "6 writer-days short · ✕ LATE"
+    # the user guide's worked example with 2 writer-days per borehole
+    from geosched_app.ui.notes import GUIDE_HTML
+
+    flat = " ".join(GUIDE_HTML.split())
+    m = win.result.master
+    a, b, c = m.writing
+    assert f"A = {a.writer_days:g}, B = {b.writer_days:g} and C = {c.writer_days:g} writer-days" in flat
+    jan5 = m.on_hand(D(5, "Jan", 2027))
+    assert f"On Tue 5 Jan 2027, {jan5.on_hand:g} writer-days are on hand" in flat
+    assert jan5.start_left == (("GEO-26-101", 4), ("GEO-26-102", 13)) and jan5.waiting == 13
+    assert m.on_hand(D(8, "Jan", 2027)).end_left == (("GEO-26-102", 13),)  # A finished at the end of 8 Jan
+    assert m.on_hand(D(9, "Jan", 2027)).end == 12
+    assert (f"ready {long_date(b.report_ready)}, {b.writer_days_short:g} writer-days short at its deadline "
+            f"{long_date(b.deadline)} ({b.status})") in flat

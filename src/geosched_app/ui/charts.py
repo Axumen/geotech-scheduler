@@ -1,4 +1,5 @@
-"""Hand-drawn charts (QPainter): daily bars (lab backlog, writing load) and Gantt bars. No chart library."""
+"""Hand-drawn charts (QPainter): daily bars (lab backlog, writing load), the writing work on hand and Gantt
+bars. No chart library."""
 
 from __future__ import annotations
 
@@ -12,7 +13,23 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
-from .common import AXIS, BORDER, GRID, INK, INK2, LAB, STATUS_INK, SURFACE, WRITING, fmt_date
+from .common import (
+    AXIS,
+    BORDER,
+    GRID,
+    INK,
+    INK2,
+    LAB,
+    STATUS_INK,
+    STATUS_TINT,
+    SURFACE,
+    WRITING,
+    WRITING_DARK,
+    WRITING_LIGHT,
+    fmt_date,
+    status_text,
+    writer_days_text,
+)
 
 ONE_DAY = dt.timedelta(days=1)
 
@@ -213,6 +230,260 @@ def writing_chart(parent=None) -> BacklogChart:
         status=lambda d: status.get(d.status, ""),
         details=lambda d: [f"{code}: {load:.2f}" for code, load in d.reports],
         closed="Office closed (rest day or holiday)")
+
+
+# --- work on hand -----------------------------------------------------------------------
+class OnHandChart(_Chart):
+    """Writer-days on hand through each day (``OnHandDay``): being written (goes down 1 writer-day per office
+    day per writer) and waiting to start, the total as a line, report deadlines with the writer-days not
+    written by then, and a strip with the worst status of the reports on hand each day."""
+
+    STRIP_H = 18
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.days: list[Any] = []
+        self.rows: list[Any] = []  # WritingRow, queue order
+        self.today: dt.date | None = None
+        self.hover: int | None = None
+        self.unit = "writer-days"
+        self.setFixedHeight(310)
+
+    def set_data(self, days: Sequence[Any], rows: Sequence[Any], today: dt.date | None) -> None:
+        self.days, self.rows, self.today = list(days), list(rows), today
+        self.hover = None
+        self.update()
+
+    def _plot(self) -> QRectF:
+        return QRectF(52, 30, self.width() - 52 - 64, self.height() - 30 - 104)
+
+    def _slot(self) -> float:
+        return self._plot().width() / max(1, len(self.days))
+
+    def _shortfalls(self) -> list[tuple[int, Any, float, float]]:
+        """(day index, row, bottom, writer-days short) for reports not written by their deadline."""
+        index = {d.day: i for i, d in enumerate(self.days)}
+        out = []
+        for r in self.rows:
+            i = index.get(r.deadline)
+            if i is None or r.writer_days_short <= 0:
+                continue
+            bottom = 0.0
+            for code, left in self.days[i].end_left:  # queue order: reports ahead of it are below it
+                if code == r.code:
+                    break
+                bottom += left
+            out.append((i, r, bottom, r.writer_days_short))
+        return out
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        self._frame(p)
+        plot = self._plot()
+        p.setFont(self.small)
+        fm = QFontMetrics(self.small)
+        if not self.days:
+            p.setPen(QColor(INK2))
+            p.drawText(self.rect(), Qt.AlignCenter, "No reports to write")
+            return
+        shortfalls = self._shortfalls()
+        top_val = max([max(d.on_hand, d.end) for d in self.days] + [b + s for _i, _r, b, s in shortfalls] + [1.0])
+        top_val *= 1.15
+        step = nice_step(top_val)
+        ymax = math.ceil(top_val / step) * step
+        slot = self._slot()
+
+        def x_of(i: float) -> float:
+            return plot.left() + i * slot
+
+        def y_of(v: float) -> float:
+            return plot.bottom() - v / ymax * plot.height()
+
+        # closed days, hovered day
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#f4f4f4"))
+        for i, d in enumerate(self.days):
+            if not d.is_office_day:
+                p.drawRect(QRectF(x_of(i), plot.top(), slot, plot.height()))
+        if self.hover is not None:
+            p.setBrush(QColor(0, 0, 0, 14))
+            p.drawRect(QRectF(x_of(self.hover), plot.top(), slot, plot.height()))
+        # gridlines + y labels
+        v = 0.0
+        while v <= ymax + 1e-9:
+            y = y_of(v)
+            p.setPen(QPen(QColor(GRID), 1))
+            p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+            p.setPen(QColor(INK2))
+            p.drawText(QRectF(0, y - 8, plot.left() - 8, 16), Qt.AlignRight | Qt.AlignVCenter, f"{v:g}")
+            v += step
+        # areas: being written (bottom) and waiting to start (on top); the total as a line
+        pts = [(x_of(i + f), total, wait) for i, d in enumerate(self.days) for f, total, wait in d.points]
+        written = QPolygonF([QPointF(pts[0][0], plot.bottom())]
+                            + [QPointF(x, y_of(t - w)) for x, t, w in pts]
+                            + [QPointF(pts[-1][0], plot.bottom())])
+        waiting = QPolygonF([QPointF(x, y_of(t)) for x, t, _w in pts]
+                            + [QPointF(x, y_of(t - w)) for x, t, w in reversed(pts)])
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(WRITING))
+        p.drawPolygon(written)
+        p.setBrush(QColor(WRITING_LIGHT))
+        p.drawPolygon(waiting)
+        p.setBrush(Qt.NoBrush)
+        pen = QPen(QColor(WRITING_DARK), 2)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.drawPolyline(QPolygonF([QPointF(x, y_of(t)) for x, t, _w in pts]))
+        # baseline
+        p.setPen(QPen(QColor(AXIS), 1))
+        p.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
+        # new reports: +writer-days above the jump
+        bold = QFont(self.small)
+        bold.setBold(True)
+        p.setFont(bold)
+        p.setPen(QColor(INK))
+        for i, d in enumerate(self.days):
+            if d.arrived:
+                label = "+" + writer_days_text(sum(w for _c, w in d.arrived))
+                p.drawText(QRectF(x_of(i) - 70, y_of(d.on_hand) - 18, 67, 14), Qt.AlignRight | Qt.AlignVCenter, label)
+        # deadlines on the baseline; writer-days not written by then as a red bar on the report's part
+        for r in self.rows:
+            i = next((n for n, d in enumerate(self.days) if d.day == r.deadline), None)
+            if i is not None:
+                GanttChart._marker(p, "diamond", x_of(i + 1), plot.bottom(), INK)
+        red = QColor(STATUS_INK["critical"])
+        for i, r, bottom, short in shortfalls:
+            x = x_of(i + 1) + 6
+            y0, y1 = y_of(bottom), y_of(bottom + short)
+            p.setPen(QPen(red, 3, Qt.SolidLine, Qt.FlatCap))
+            p.drawLine(QPointF(x, y0), QPointF(x, y1))
+            p.setPen(QPen(red, 2))
+            for y in (y0, y1):
+                p.drawLine(QPointF(x - 4, y), QPointF(x + 4, y))
+            label = f"✕ {writer_days_text(short)} short"
+            w = QFontMetrics(bold).horizontalAdvance(label) + 8
+            box = QRectF(x + 6, (y0 + y1) / 2 - 8, w, 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 225))
+            p.drawRoundedRect(box, 3, 3)
+            p.setPen(QColor(INK))
+            p.drawText(box, Qt.AlignCenter, label)
+        p.setFont(self.small)
+        # today
+        first = self.days[0].day
+        if self.today and first <= self.today <= self.days[-1].day:
+            x = x_of((self.today - first).days + 0.5)
+            p.setPen(QPen(QColor(INK), 1, Qt.DashLine))
+            p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+            p.setPen(QColor(INK))
+            p.drawText(QRectF(x - 30, 12, 60, 14), Qt.AlignCenter, "Today")
+        # x labels on Mondays, thinned to fit
+        mondays = [i for i, d in enumerate(self.days) if d.day.isoweekday() == 1]
+        every = max(1, math.ceil((fm.horizontalAdvance("00-Mmm") + 16) / (7 * slot)))
+        for n, i in enumerate(mondays):
+            if n % every:
+                continue
+            p.setPen(QPen(QColor(AXIS), 1))
+            p.drawLine(QPointF(x_of(i), plot.bottom()), QPointF(x_of(i), plot.bottom() + 4))
+            p.setPen(QColor(INK2))
+            p.drawText(QRectF(x_of(i) - 40, plot.bottom() + 6, 80, 16), Qt.AlignCenter,
+                       self.days[i].day.strftime("%d-%b"))
+        # check strip: the worst status of the reports on hand each day
+        sy = plot.bottom() + 28
+        p.setPen(QColor(INK2))
+        p.drawText(QRectF(0, sy, plot.left() - 8, self.STRIP_H), Qt.AlignRight | Qt.AlignVCenter, "Check")
+        p.setPen(QPen(QColor(GRID), 1))
+        p.setBrush(QColor("#fafafa"))
+        p.drawRect(QRectF(plot.left(), sy, plot.width(), self.STRIP_H))
+        i = 0
+        while i < len(self.days):
+            status = self.days[i].status
+            j = i
+            while j + 1 < len(self.days) and self.days[j + 1].status == status:
+                j += 1
+            if status:
+                rect = QRectF(x_of(i), sy, x_of(j + 1) - x_of(i), self.STRIP_H)
+                p.fillRect(rect, QColor(STATUS_TINT[status]))
+                label = status_text(status)
+                if rect.width() > fm.horizontalAdvance(label) + 10:
+                    p.setPen(QColor(INK))
+                    p.drawText(rect.adjusted(5, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, label)
+            i = j + 1
+        # legend
+        lx, ly = plot.left(), sy + self.STRIP_H + 12
+        for kind, color, label in (("line", WRITING_DARK, "Total work on hand"), ("bar", WRITING, "Being written"),
+                                   ("bar", WRITING_LIGHT, "Waiting to start"), ("diamond", INK, "Report deadline"),
+                                   ("short", STATUS_INK["critical"], "Writer-days short at the deadline")):
+            if kind == "line":
+                p.setPen(QPen(QColor(color), 2))
+                p.drawLine(QPointF(lx, ly + 8), QPointF(lx + 18, ly + 8))
+            elif kind == "bar":
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(color))
+                p.drawRoundedRect(QRectF(lx, ly + 3, 18, 10), 3, 3)
+            elif kind == "diamond":
+                GanttChart._marker(p, "diamond", lx + 9, ly + 8, color)
+            else:
+                p.setPen(QPen(QColor(color), 3, Qt.SolidLine, Qt.FlatCap))
+                p.drawLine(QPointF(lx + 9, ly + 1), QPointF(lx + 9, ly + 15))
+            p.setPen(QColor(INK2))
+            w = fm.horizontalAdvance(label)
+            p.drawText(QRectF(lx + 24, ly, w + 4, 16), Qt.AlignLeft | Qt.AlignVCenter, label)
+            lx += 24 + w + 20
+        p.setPen(QColor(INK2))
+        p.drawText(QRectF(8, 8, 200, 14), Qt.AlignLeft, self.unit)
+
+    def _index_at(self, x: float) -> int | None:
+        plot = self._plot()
+        if not self.days or not plot.left() <= x <= plot.right():
+            return None
+        return min(len(self.days) - 1, int((x - plot.left()) / self._slot()))
+
+    def tooltip(self, i: int) -> str:
+        d = self.days[i]
+        by_code = {r.code: r for r in self.rows}
+        lines = [f"<b>{d.day:%a} {fmt_date(d.day)}</b>",
+                 f"Work on hand: <b>{writer_days_text(d.on_hand)}</b> writer-days at the start of the day, "
+                 f"{writer_days_text(d.end)} at the end"]
+        if d.arrived:
+            lines.append("New: " + ", ".join(f"{c} +{writer_days_text(w)}" for c, w in d.arrived))
+        if d.start_left:
+            left = list(d.start_left)
+            if d.on_hand - d.waiting > 1e-9:  # the first in the queue is being written
+                code, v = left.pop(0)
+                lines.append(f"Being written: {code} ({writer_days_text(v)} left)")
+            if left:
+                lines.append("Waiting: " + ", ".join(f"{c} {writer_days_text(v)}" for c, v in left))
+        if d.status:
+            worst = [c for c in d.reports if by_code[c].status == d.status]
+            text = {"LATE": "can't be written by the deadline", "TIGHT": "ready just before the deadline",
+                    "OK": "ready in time"}[d.status]
+            lines.append(f"Check: {status_text(d.status)} ({', '.join(worst)} {text})")
+        for r in self.rows:
+            if r.deadline == d.day:
+                if r.writer_days_short > 0:
+                    lines.append(f"Deadline {r.code}: ✕ {writer_days_text(r.writer_days_short)} writer-days "
+                                 f"not written (ready {fmt_date(r.report_ready)})")
+                else:
+                    lines.append(f"Deadline {r.code}: ✓ written (ready {fmt_date(r.report_ready)})")
+        if not d.is_office_day:
+            lines.append("Office closed (rest day or holiday): nothing written")
+        return "<br>".join(lines)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        i = self._index_at(event.position().x())
+        if i != self.hover:
+            self.hover = i
+            self.update()
+        if i is None:
+            QToolTip.hideText()
+            return
+        QToolTip.showText(event.globalPosition().toPoint(), self.tooltip(i), self)
+
+    def leaveEvent(self, _event) -> None:  # noqa: N802
+        self.hover = None
+        self.update()
 
 
 # --- Gantt ------------------------------------------------------------------------------

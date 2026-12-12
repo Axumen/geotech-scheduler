@@ -12,7 +12,16 @@ from .lab import BacklogDay, Batch, QueuedBatch, WeekLoad, daily_backlog, run_qu
 from .models import LabExportRow, MasterSettings, Milestone, TrackerEntry
 from .rounding import r6
 from .status import margin_status
-from .writing import ReportJob, WritingDay, WritingRow, daily_writing_load, load_levels, run_writing_queue
+from .writing import (
+    OnHandDay,
+    ReportJob,
+    WritingDay,
+    WritingRow,
+    daily_writing_load,
+    load_levels,
+    run_writing_queue,
+    work_on_hand,
+)
 
 #: Project-level LabExport columns; repeated on every row of a project.
 _PROJECT_FIELDS = (
@@ -89,6 +98,7 @@ class MasterResult:
     writing_load: tuple[WritingDay, ...] = ()  # writer-days needed per day, from calendar_start
     writing_busy: float = 0.8  # writer-days per day (Busy from)
     writing_overload: float = 1.0  # writer-days per day (OVERLOADED above)
+    writing_on_hand: tuple[OnHandDay, ...] = ()  # writer-days on hand per day, same days as writing_load
 
     @property
     def total_workload(self) -> float:
@@ -130,6 +140,26 @@ class MasterResult:
     def writing_overload_days(self) -> int:
         """Office days whose writing load is more than the writers can do (OVERLOADED)."""
         return sum(1 for d in self.writing_load if d.status == "OVERLOADED")
+
+    @property
+    def on_hand_peak(self) -> tuple[float, dt.date | None]:
+        """Most writer-days on hand at the start of a day, and the first date it occurs."""
+        best: OnHandDay | None = None
+        for d in self.writing_on_hand:
+            if best is None or r6(d.on_hand) > r6(best.on_hand):
+                best = d
+        return (best.on_hand, best.day) if best and r6(best.on_hand) > 0 else (0.0, None)
+
+    @property
+    def writer_days_short(self) -> float:
+        """Writer-days not written by the reports' deadlines (LATE reports), all reports together."""
+        return r6(sum(w.writer_days_short for w in self.writing))
+
+    def on_hand(self, day: dt.date) -> OnHandDay | None:
+        for d in self.writing_on_hand:
+            if d.day == day:
+                return d
+        return None
 
     def report(self, code: str) -> WritingRow:
         for w in self.writing:
@@ -196,6 +226,7 @@ def run_lab_master(
     projects: list[ProjectLoad] = []
     writing: list[WritingRow] = []
     writing_load: list[WritingDay] = []
+    writing_on_hand: list[OnHandDay] = []
     calendar_start: dt.date | None = None
 
     if included:
@@ -259,9 +290,9 @@ def run_lab_master(
         writing = run_writing_queue(jobs, settings, lab_cal)
         last = max([calendar_start] + [w.deadline for w in writing] + [w.report_ready for w in writing])
         busy, overload = load_levels(settings)
-        writing_load = daily_writing_load(
-            writing, lab_cal, calendar_start, monday_of(last) + dt.timedelta(days=6), busy, overload
-        )
+        last_day = monday_of(last) + dt.timedelta(days=6)
+        writing_load = daily_writing_load(writing, lab_cal, calendar_start, last_day, busy, overload)
+        writing_on_hand = work_on_hand(writing, lab_cal, calendar_start, last_day, settings.report_writers)
 
     shared_by_code = {p.code: p.lab_complete_shared for p in projects}
     milestones: list[MilestoneRow] = []
@@ -298,4 +329,5 @@ def run_lab_master(
         writing_load=tuple(writing_load),
         writing_busy=load_levels(settings)[0],
         writing_overload=load_levels(settings)[1],
+        writing_on_hand=tuple(writing_on_hand),
     )
